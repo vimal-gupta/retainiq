@@ -3,3 +3,6 @@ shared/retainiq_data/retainiq.db
 agent_trace.jsonl
 .env
 __pycache__/
+web_audit.jsonl
+
+node_modules/

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RetainIQ Assistant</title>
+<link rel="stylesheet" href="/static/styles.css"></head><body>
+<header><h1 id="apptitle">RetainIQ Assistant</h1>
+  <nav><button id="t-dash" class="on">Dashboard</button><button id="t-ask">Ask</button><button id="t-entry">New entry</button><button id="t-patients">Patients</button><button id="t-settings">Settings</button><button id="t-admin" class="hidden">Admin</button></nav>
+  <div id="usermenu" class="hidden"><span id="whoami"></span><select id="clinicsel" class="hidden" aria-label="Clinic"></select>
+    <button class="ghost" id="pwbtn" type="button">Password</button><button class="ghost" id="outbtn" type="button">Sign out</button></div>
+  <input id="code" type="password" placeholder="Demo access code" autocomplete="off" class="hidden"></header>
+
+<div id="login" class="hidden"><div class="card authcard"><h1>Sign in</h1>
+  <form id="loginform"><label>Email<input id="lemail" type="email" autocomplete="username" required maxlength="254"></label>
+    <label>Password<input id="lpass" type="password" autocomplete="current-password" required maxlength="200"></label>
+    <div class="warn" id="lerr" role="alert"></div><button id="lbtn" type="submit">Sign in</button></form>
+  <div class="meta" style="margin:0">Forgot your password? Ask your clinic owner or admin to reset it.</div></div></div>
+
+<div id="chooser" class="hidden"><div class="card authcard"><h1>Choose a clinic</h1><div class="meta" style="margin:0">Your account belongs to more than one clinic.</div><div id="chooserlist" class="opts"></div></div></div>
+
+<dialog id="pwdlg"><form id="pwform" style="display:flex;flex-direction:column;gap:10px">
+  <h2 id="pwtitle" style="font-size:16px;margin:0">Change password</h2><div class="meta" id="pwsub" style="margin:0"></div>
+  <label>Current password<input id="pwcur" type="password" autocomplete="current-password" maxlength="200"></label>
+  <label>New password (at least 12 characters)<input id="pwnew" type="password" autocomplete="new-password" maxlength="200"></label>
+  <label>Repeat new password<input id="pwnew2" type="password" autocomplete="new-password" maxlength="200"></label>
+  <div class="warn" id="pwerr" role="alert"></div>
+  <div class="actions"><button class="ghost" id="pwcancel" type="button">Cancel</button><button id="pwsave" type="submit">Save password</button></div>
+</form></dialog>
+<dialog id="tdlg"><div style="display:flex;flex-direction:column;gap:10px"><h2 id="tdtitle" style="font-size:16px;margin:0"></h2>
+  <div class="meta" style="margin:0">Give this temporary password to the person securely. It is shown only once and must be changed at first sign-in.</div>
+  <div class="pwbox" id="tdpass"></div><div class="actions"><button class="ghost" id="tdcopy" type="button">Copy</button><button id="tdclose" type="button">Done</button></div></div></dialog>
+
+<section id="s-dash" class="on"><div id="dash"><div class="dw">
+  <div class="dhead"><h1>Clinic overview</h1><div class="filters" id="dfilters"><span>Months shown</span>
+    <span class="seg" role="group" aria-label="Months shown"><button id="r6" type="button">6</button><button id="r12" type="button" class="on">12</button></span>
+    <button class="ghost" id="drefresh" type="button" style="min-height:36px;padding:4px 12px;font-size:13px">Refresh</button></div></div>
+  <div class="meta" id="dmeta" style="margin:0"></div>
+  <div id="dbody"><div class="msg">Enter your access code above to load the dashboard.</div></div>
+</div></div></section>
+<div id="tip" class="hidden" role="tooltip"></div>
+<div id="toast" class="hidden" role="status" aria-live="polite"></div>
+<dialog id="sgdlg"><div style="display:flex;flex-direction:column;gap:10px">
+  <h2 id="sgtitle" style="font-size:16px;margin:0"></h2><div class="meta" id="sgsub" style="margin:0"></div>
+  <label>Move to stage<select id="sgstage"></select></label>
+  <div class="warn" id="sgerr"></div>
+  <div class="actions"><button class="ghost" id="sgcancel" type="button">Cancel</button><button id="sgsave" type="button">Save</button></div>
+  <div class="meta" style="margin:0">Stages only move forward. To end a treatment, use Complete.</div>
+</div></dialog>
+<dialog id="edlg"><div style="display:flex;flex-direction:column;gap:10px">
+  <h2 id="etitle" style="font-size:16px;margin:0"></h2><div class="meta" id="esub" style="margin:0"></div>
+  <label>How did it end?<select id="eoutcome"><option value="completed">Treatment completed</option><option value="lost">Patient lost (no longer pursuing)</option></select></label>
+  <label>Reason <span id="ereq" class="meta" style="margin:0"></span><input id="ereason" maxlength="200" autocomplete="off"></label>
+  <div class="warn" id="eerr"></div>
+  <div class="actions"><button class="ghost" id="ecancel" type="button">Cancel</button><button id="esave" type="button">Save</button></div>
+  <div class="meta" style="margin:0">The patient will no longer count as "in treatment" in the dashboard, the at-risk lists or the agent's answers. Pending follow-ups stay open; close them separately.</div>
+</div></dialog>
+<dialog id="fdlg"><div style="display:flex;flex-direction:column;gap:10px">
+  <h2 id="ftitle" style="font-size:16px;margin:0"></h2><div class="meta" id="fsub" style="margin:0"></div>
+  <label>Outcome<select id="foutcome"><option value="completed">Done: the patient was contacted</option><option value="dismissed">No longer needed</option></select></label>
+  <label>Note (optional)<input id="fnote" maxlength="200" autocomplete="off" placeholder="e.g. called, booked a visit for Friday"></label>
+  <div class="warn" id="ferr"></div>
+  <div class="actions"><button class="ghost" id="fcancel" type="button">Cancel</button><button id="fsave" type="button">Save</button></div>
+</div></dialog>
+<dialog id="vdlg"><div style="display:flex;flex-direction:column;gap:10px">
+  <h2 id="vtitle" style="font-size:16px;margin:0"></h2><div class="meta" id="vsub" style="margin:0"></div>
+  <label>What happened?<select id="voutcome"></select></label>
+  <label id="vrevlabel">Amount charged, ₹ (optional)<input id="vrev" inputmode="decimal" placeholder="e.g. 1500" autocomplete="off"></label>
+  <label class="check" id="vlastlabel"><input type="checkbox" id="vlast"> This was the final visit: also mark the treatment as completed</label>
+  <label>Notes (optional)<input id="vnotes" maxlength="500" autocomplete="off"></label>
+  <div class="warn" id="verr"></div>
+  <div class="actions"><button class="ghost" id="vcancel" type="button">Cancel</button><button id="vsave" type="button">Save</button></div>
+</div></dialog>
+<dialog id="cdlg"><div style="display:flex;flex-direction:column;gap:10px">
+  <h2 id="ctitle" style="font-size:16px;margin:0"></h2><div class="meta" id="ccur" style="margin:0"></div>
+  <label>New status<select id="cstatus"><option value="granted">Agreed to be contacted</option><option value="revoked">Opted out (do not contact)</option></select></label>
+  <label>How was this recorded?<select id="csource"><option value="front_desk">Told us at the front desk</option><option value="phone_call">Phone call</option><option value="intake_form">Written or intake form</option><option value="patient_request">Patient's own message or request</option></select></label>
+  <label>Note<input id="cnote" maxlength="200" autocomplete="off"></label>
+  <label class="check" id="cattestlabel"><input type="checkbox" id="cattest"> I confirm the patient agreed to be contacted (reminders, offers)</label>
+  <div class="warn" id="cerr"></div>
+  <div class="actions"><button class="ghost" id="ccancel" type="button">Cancel</button><button id="csave" type="button">Save</button></div>
+  <div class="meta" style="margin:0">This is recorded in the patient's consent history and the audit log.</div>
+</div></dialog>
+<dialog id="rdlg"><div style="display:flex;flex-direction:column;gap:10px">
+  <h2 id="rtitle" style="font-size:16px;margin:0"></h2><div class="meta" id="rsub" style="margin:0"></div>
+  <label id="rmsglabel">Message<textarea id="rmsg" rows="6" maxlength="1000"></textarea></label>
+  <div class="warn" id="rerr"></div>
+  <div class="actions" style="flex-wrap:wrap"><button class="ghost" id="rcancel" type="button">Cancel</button>
+    <a id="ropen" class="btnlink" target="_blank" rel="noopener noreferrer" href="#">Open</a>
+    <button id="rsent" type="button" disabled>I sent it</button></div>
+  <div class="meta" id="rhint" style="margin:0">Nothing is sent by this app. Open the message in your own app, send it, then confirm here.</div>
+</div></dialog>
+
+<section id="s-ask">
+  <div id="log"><div class="msg">Ask about your clinic's patients, e.g. “Which high-value patients have a high lapse risk?”</div></div>
+  <form id="askform"><input id="q" maxlength="500" placeholder="Ask a question…" autocomplete="off" required><button id="b">Ask</button></form>
+  <div class="note">Demo with synthetic data. Answers are generated by AI from read-only queries; verify before acting.</div>
+</section>
+
+<section id="s-entry"><div id="entry"><div class="wrap">
+  <div class="card"><h2>Describe it (optional)</h2>
+    <textarea id="free" rows="3" maxlength="500" placeholder="e.g. Book Arjun Menon next Tuesday 4pm for a filling"></textarea>
+    <div class="actions"><span id="draftmsg" class="meta" style="margin:0 auto 0 0"></span><button id="draftbtn" class="ghost">Draft with AI</button></div>
+    <div id="warns"></div>
+  </div>
+
+  <div class="card" id="form"><h2>Entry</h2>
+    <label>Type<select id="kind"><option value="appointment">Appointment</option><option value="followup">Follow-up reminder</option><option value="lead">New lead</option><option value="patient">New patient</option><option value="visit">Past visit / walk-in</option><option value="episode">Start a treatment</option></select></label>
+
+    <div data-for="appointment followup visit episode" id="patientbox">
+      <label data-f="patient_id">Patient
+        <input id="psearch" placeholder="Search by name…" autocomplete="off"><small></small></label>
+      <div id="popts" class="opts"></div>
+      <div id="pchip" class="chip hidden"><span id="pname"></span><span><button class="ghost" id="pprof" type="button">Profile</button> <button class="ghost" id="pclear" type="button">Change</button></span></div>
+      <button class="ghost" id="pnew" type="button">+ New patient</button>
+      <button class="ghost hidden" id="pback" type="button">Search existing patients instead</button>
+    </div>
+
+    <div id="epbox" class="sub hidden"><label data-f="episode" style="margin:0">Which treatment is this for?<small></small></label>
+      <div id="epopts" style="display:flex;flex-direction:column;gap:6px"></div></div>
+
+    <div id="npbox" class="sub hidden">
+      <div class="row"><label data-f="new_patient.name">Full name<input id="np-name" maxlength="100" autocomplete="off"><small></small></label>
+        <label data-f="new_patient.phone">Mobile<input id="np-phone" inputmode="tel" placeholder="98765 43210"><small></small></label></div>
+      <div class="row"><label data-f="new_patient.email">Email (optional)<input id="np-email" maxlength="120"><small></small></label>
+        <label data-f="new_patient.preferred_channel">Preferred channel<select id="np-channel"><option>whatsapp</option><option>sms</option><option>email</option><option>phone</option><option>none</option></select><small></small></label></div>
+      <label data-for="patient" data-f="date_of_birth">Date of birth (optional)<input type="date" id="f-date_of_birth"><small></small></label>
+      <label class="check" data-f="new_patient.consent_granted"><input type="checkbox" id="np-consent"> The patient agreed to be contacted (reminders, offers)</label>
+    </div>
+
+    <div class="row" data-for="episode"><label data-f="stage">Stage<select id="f-stage"><option value="enquiry">Enquiry (not booked yet)</option><option value="contacted">Contacted</option><option value="booked">Booked</option><option value="active">Active (treatment under way)</option></select><small></small></label>
+      <label data-f="source_ep">How did they find us?<select id="f-ep_source"><option value="unknown">Unknown</option><option>google</option><option>instagram</option><option>referral</option><option>walk_in</option><option>website</option></select><small></small></label></div>
+    <div class="row" data-for="appointment visit"><label data-f="date">Date<input type="date" id="f-date"><small></small></label>
+      <label data-f="time">Time<input type="time" id="f-time"><small></small></label></div>
+    <label data-for="appointment visit episode" data-f="treatment"><span id="tlabel">Treatment</span><select id="f-treatment"><option value="">Choose a treatment…</option></select><small></small></label>
+
+    <div class="row" data-for="followup"><label data-f="due_date">Follow-up date<input type="date" id="f-due_date"><small></small></label><span></span></div>
+    <label data-for="followup" data-f="reason">Reason<input id="f-reason" maxlength="200"><small></small></label>
+
+    <div class="row" data-for="lead"><label data-f="name">Name<input id="f-name" maxlength="100"><small></small></label>
+      <label data-f="phone">Mobile<input id="f-phone" inputmode="tel" placeholder="98765 43210"><small></small></label></div>
+    <div class="row" data-for="lead"><label data-f="email">Email (optional)<input id="f-email" maxlength="120"><small></small></label>
+      <label data-f="source">Source<select id="f-source"><option value="">Unknown</option><option>google</option><option>instagram</option><option>referral</option><option>walk_in</option><option>website</option></select><small></small></label></div>
+    <label data-for="lead" data-f="interest">Interested in (optional)<input id="f-interest" maxlength="80"><small></small></label>
+
+    <label class="check" data-for="visit" data-f="complete_treatment"><input type="checkbox" id="f-last"> This was the final visit: also mark the treatment as completed</label>
+    <label data-for="visit" data-f="revenue">Amount charged, ₹ (optional)<input id="f-revenue" inputmode="decimal" placeholder="e.g. 1500" autocomplete="off"><small></small></label>
+    <label data-for="appointment lead patient visit episode" data-f="notes">Notes (optional)<input id="f-notes" maxlength="500"><small></small></label>
+    <div id="formerr" class="warn"></div>
+    <div class="actions"><button class="ghost" id="reset" type="button">Clear</button><button id="review" type="button">Review</button></div>
+  </div>
+
+  <div class="card hidden" id="confirm"><h2>Confirm</h2><dl id="summary"></dl>
+    <div class="meta" id="origin"></div>
+    <div class="actions"><button class="ghost" id="back" type="button">Back</button><button id="save" type="button">Confirm &amp; save</button></div>
+  </div>
+  <div class="card hidden" id="done"><div id="donemsg" class="ok"></div><div class="actions"><button id="another" type="button">Add another</button></div></div>
+</div></div></section>
+
+<section id="s-admin"><div id="ap"><div class="wrap" id="adminbody"><div class="msg">Enter a platform admin code above.</div></div></div></section>
+
+<section id="s-settings"><div id="sp"><div class="wrap">
+  <div class="card" id="trcard"><h2 id="sthead">Clinic treatments</h2><div class="meta" id="stmeta" style="margin:0"></div>
+    <div id="treatlist" class="rows"></div>
+    <div class="row"><label>Add a treatment<input id="newtreat" maxlength="60" autocomplete="off" placeholder="e.g. Night guard"></label>
+      <span style="align-self:end"><button id="addtreat" type="button">Add</button></span></div>
+    <div class="warn" id="sterr"></div>
+    <div class="meta" style="margin:0">Forms offer only the active treatments below. Retiring one hides it from new bookings; existing treatments keep it as history.</div>
+  </div>
+  <div class="card hidden" id="teamcard"><h2>Team</h2><div class="meta" style="margin:0" id="teammeta"></div>
+    <div id="teamlist" class="rows"></div>
+    <div class="row"><label>Email<input id="nuemail" type="email" maxlength="254" autocomplete="off"></label><label>Full name<input id="nuname" maxlength="100" autocomplete="off"></label></div>
+    <div class="row"><label>Role<select id="nurole"></select></label><span style="align-self:end"><button id="nuadd" type="button">Add person</button></span></div>
+    <div class="warn" id="teamerr" role="alert"></div>
+    <div class="meta" style="margin:0">New people get a temporary password to pass on securely; they must change it at first sign-in.</div>
+  </div>
+  <div class="card hidden" id="importcard"><h2>Import data</h2>
+    <div class="meta" style="margin:0">Bring in patients, their treatments and their visit history from CSV files (any of the three; start with the patients file). Nothing is saved until you have previewed and confirmed, and an import can be undone while nothing has been added to it. Imported patients are never given messaging consent unless the file states it with a date and a source.</div>
+    <details id="impai"><summary>Your records are not in CSV? Convert notes with AI</summary>
+      <label>Paste notes, or choose a text file<textarea id="imp-notes" rows="6" maxlength="60000" placeholder="e.g. Asha Rao 98765 43210 - root canal started 10 Sep 2026, sitting 2 on 17 Sep, paid 1500"></textarea></label>
+      <label>Text file<input type="file" id="imp-notesfile" accept=".txt,text/plain"></label>
+      <label class="check"><input type="checkbox" id="imp-ack"> I understand this text, which contains patient details, is sent to the AI provider</label>
+      <div class="actions"><button id="imp-convert" type="button" class="ghost">Convert to CSV</button></div>
+      <div class="meta" style="margin:0">The AI only reads the text. It never records consent (everyone is imported as unknown) and nothing is saved: the result below is checked by the same preview. Up to 60,000 characters at a time. Review and correct the generated tables before previewing.</div>
+      <div id="impwarn"></div>
+    </details>
+    <div class="row"><label>Patients<input type="file" id="imp-patients" accept=".csv,text/csv"></label><span style="align-self:end"><button class="ghost" type="button" data-tpl="patients">Template</button></span></div>
+    <div class="row"><label>Treatments<input type="file" id="imp-treatments" accept=".csv,text/csv"></label><span style="align-self:end"><button class="ghost" type="button" data-tpl="treatments">Template</button></span></div>
+    <div class="row"><label>Visits<input type="file" id="imp-visits" accept=".csv,text/csv"></label><span style="align-self:end"><button class="ghost" type="button" data-tpl="visits">Template</button></span></div>
+    <div id="impgen" class="hidden">
+      <div class="meta" style="margin:0">Generated from your notes. Edit anything that is wrong; these replace the chosen files.</div>
+      <label>Patients (CSV)<textarea id="impg-patients" rows="5" spellcheck="false"></textarea></label>
+      <label>Treatments (CSV)<textarea id="impg-treatments" rows="5" spellcheck="false"></textarea></label>
+      <label>Visits (CSV)<textarea id="impg-visits" rows="5" spellcheck="false"></textarea></label>
+    </div>
+    <label class="check"><input type="checkbox" id="imp-create"> Add treatments that are not in this clinic's list</label>
+    <div class="actions"><button id="imp-preview" type="button">Preview (nothing is saved)</button></div>
+    <div class="warn" id="imperr" role="alert"></div>
+    <div id="imprep"></div>
+    <div class="actions"><button id="imp-commit" type="button" class="hidden">Import</button></div>
+    <h2 style="margin-top:8px">Previous imports</h2><div id="imphist" class="rows"></div>
+    <div class="meta" style="margin:0">Dates are YYYY-MM-DD or day-first DD/MM/YYYY. Phone numbers are 10-digit Indian mobiles. Each row needs your own id (<code>external_id</code>) so the files can refer to one another and a file can be re-imported safely.</div>
+  </div></div></div></section>
+
+<section id="s-patients"><div id="pp"><div class="wrap">
+  <div class="card"><h2>Find a patient</h2><input id="pfind" placeholder="Search by name…" autocomplete="off"><div id="pfres" class="opts"></div></div>
+  <div id="profile" class="wrap hidden"></div>
+</div></div></section>
+
+<script src="/static/core.js"></script>
+<script src="/static/ask.js"></script>
+<script src="/static/entry.js"></script>
+<script src="/static/patients.js"></script>
+<script src="/static/session.js"></script>
+<script src="/static/team.js"></script>
+<script src="/static/import.js"></script>
+<script src="/static/admin.js"></script>
+<script src="/static/treatments.js"></script>
+<script src="/static/dashboard.js"></script>
+<script src="/static/actions.js"></script>
+<script src="/static/boot.js"></script></body></html>
