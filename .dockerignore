@@ -1,0 +1,12 @@
+.venv
+.git
+.env
+__pycache__
+*.pyc
+.pytest_cache
+*.jsonl
+*.bak
+*Zone.Identifier
+shared/retainiq_data/retainiq.db
+**/node_modules
+sidequest_agent/web/ui_tests
