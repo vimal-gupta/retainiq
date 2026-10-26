@@ -1,0 +1,17 @@
+{
+  "categories": [
+    {"key": "dental", "label": "Dental",
+     "treatments": ["Consultation", "Scaling & polishing", "Filling", "Root canal", "Crown", "Extraction", "Implant", "Braces", "Whitening", "Veneers"]},
+    {"key": "dermatology", "label": "Dermatology",
+     "treatments": ["Consultation", "Skin check", "Acne programme", "Peel course", "Laser session", "Pigmentation treatment", "Hair treatment"]},
+    {"key": "physiotherapy", "label": "Physiotherapy",
+     "treatments": ["Initial assessment", "Back pain plan", "Knee rehab", "Sports injury", "Neck and shoulder plan", "Post-surgery rehab"]},
+    {"key": "general", "label": "General",
+     "treatments": ["Consultation", "Follow-up care"]}
+  ],
+  "clinic_categories": {
+    "smilecraft": "dental",
+    "clearskin": "dermatology",
+    "motionworks": "physiotherapy"
+  }
+}
