@@ -8,28 +8,32 @@ Layers (any single failure refuses the query):
   1. text pre-checks (size, comments)
   2. AST policy (sqlglot): one SELECT, approved views only, approved functions
   3. canonical re-serialisation: only the parser's SQL is executed
-  4. tenant-scoped TEMP views (tenant id is a validated int, never from the model)
-  5. read-only connection, row cap, wall-clock timeout
+  4. execution as the database role rq_reader inside a READ ONLY transaction, with the clinic and as-of date passed as
+     transaction-local settings (the tenant id is a validated UUID, never from the model). Postgres itself then enforces the
+     boundary: rq_reader has no table privileges beyond the columns the approved views read, and row-level security limits
+     every one of those tables to the clinic in rq.tenant
+  5. row cap and statement timeout
 """
-import sqlite3
-import time
+import os
+import uuid
 from dataclasses import dataclass, field
+from datetime import date
 from enum import StrEnum
-from pathlib import Path
-
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from shared.retainiq_data.views import VIEWS
+from shared.retainiq_data import db
+from shared.retainiq_data.views import AS_OF, VIEWS
 
 MAX_SQL_CHARS = 2000
 MAX_PARAMS = 10
 ALLOWED_FUNCS = {
     "COUNT", "SUM", "AVG", "MIN", "MAX", "ROUND", "ABS", "COALESCE", "NULLIF", "LOWER", "UPPER",
     "LENGTH", "CAST", "CASE", "IF", "AND", "OR", "NOT",
-    "DATE", "TIME_TO_STR", "TS_OR_DS_TO_TIMESTAMP",
-    "JULIANDAY", "STRFTIME",  # parsed as anonymous functions
+    # text/date helpers (the ISO text columns are sliced, truncated and formatted); sqlglot names for left/substring/
+    # extract/date_trunc/to_char
+    "LEFT", "SUBSTRING", "EXTRACT", "TIMESTAMP_TRUNC", "TIME_TO_STR",
 }
 
 
@@ -62,16 +66,30 @@ def _refuse(reason: Refusal, detail: str = "") -> GatewayResult:
 
 
 class PolicyGateway:
-    def __init__(self, db_path: Path | str, tenant_id: int, *, row_cap: int = 200, timeout_s: float = 2.0):
-        if not isinstance(tenant_id, int) or isinstance(tenant_id, bool):
-            raise TypeError("tenant_id must be an int")
-        self.db_path = str(db_path)
-        self.tenant_id = tenant_id
+    def __init__(self, dsn: str, tenant_id: str, *, row_cap: int = 200, timeout_s: float = 2.0,
+                 as_of: str | None = None, reader_dsn: str | None = None):
+        if not isinstance(tenant_id, str):
+            raise TypeError("tenant_id must be a UUID string")
+        # Canonical lowercase form only: anything that is not a plain UUID is rejected.
+        canonical = str(uuid.UUID(tenant_id))  # ValueError on anything else
+        if canonical != tenant_id:
+            raise ValueError("tenant_id must be a canonical lowercase UUID")
+        self.dsn = str(dsn)
+        # With READER_DATABASE_URL (a login role that is only a member of rq_reader) the query runs on a connection that
+        # cannot become anything else. Without it the app's own connection does SET LOCAL ROLE rq_reader, which is enforced
+        # the same way but could in principle RESET ROLE, a statement the SQL policy above never lets through.
+        self.reader_dsn = reader_dsn or os.environ.get("READER_DATABASE_URL") or None
+        self.tenant_id = canonical
+        # The date time-dependent metrics are measured at. Callers pass the clinic's current date; the default is the demo
+        # dataset's generation date. Validated to a plain ISO date.
+        if as_of is not None and not isinstance(as_of, str):
+            raise TypeError("as_of must be an ISO date string")
+        self.as_of = date.fromisoformat(as_of or AS_OF).isoformat()   # ValueError on anything else
         self.row_cap = row_cap
         self.timeout_s = timeout_s
 
     def catalog(self) -> dict:
-        """Explicit schema contract. No INFORMATION_SCHEMA / sqlite_master access."""
+        """Explicit schema contract. No information_schema / pg_catalog access."""
         return {n: {"description": v["description"], "columns": v["columns"]} for n, v in VIEWS.items()}
 
     # ---- policy -------------------------------------------------------
@@ -88,7 +106,7 @@ class PolicyGateway:
             return None, _refuse(Refusal.PARAMS)
 
         try:
-            statements = sqlglot.parse(sql, dialect="sqlite")
+            statements = sqlglot.parse(sql, dialect="postgres")
         except SqlglotError:
             return None, _refuse(Refusal.PARSE)
         statements = [s for s in statements if s is not None]
@@ -96,7 +114,7 @@ class PolicyGateway:
             return None, _refuse(Refusal.MULTI if len(statements) > 1 else Refusal.PARSE)
         tree = statements[0]
 
-        if type(tree) is not exp.Select:  # rejects UNION, INSERT, PRAGMA, DDL, ...
+        if type(tree) is not exp.Select:  # rejects UNION, INSERT, SET, DDL, ...
             return None, _refuse(Refusal.NOT_SELECT)
 
         cte_names = {c.alias_or_name for c in tree.find_all(exp.CTE)}
@@ -118,7 +136,7 @@ class PolicyGateway:
         if any(isinstance(n, exp.Parameter) or (isinstance(n, exp.Placeholder) and n.this) for n in tree.walk()):
             return None, _refuse(Refusal.PARAMS, "only positional '?' placeholders are allowed")
 
-        return tree.sql(dialect="sqlite"), None
+        return tree.sql(dialect="postgres"), None
 
     # ---- execution ----------------------------------------------------
     def execute(self, sql: str, params: list | None = None) -> GatewayResult:
@@ -130,32 +148,30 @@ class PolicyGateway:
         # Outer LIMIT enforces the cap regardless of what the model wrote.
         bounded = f"SELECT * FROM ({canonical}) LIMIT {self.row_cap + 1}"
 
-        conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+        conn = db.connect(self.reader_dsn or self.dsn)
         try:
-            self._create_scoped_views(conn)
-            conn.execute("PRAGMA query_only = ON")  # after view setup; belt-and-braces with mode=ro
-            deadline = time.monotonic() + self.timeout_s
-            conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
+            conn.execute("BEGIN READ ONLY")
             try:
+                if not self.reader_dsn:
+                    conn.execute("SET LOCAL ROLE rq_reader")
+                conn.execute(f"SET LOCAL statement_timeout = {int(self.timeout_s * 1000)}")     # an int: nothing to inject
+                conn.execute("SELECT set_config('rq.tenant', ?, true), set_config('rq.as_of', ?, true)",
+                             (self.tenant_id, self.as_of))
                 cur = conn.execute(bounded, params)
                 rows = cur.fetchall()
-                cols = [d[0] for d in cur.description]
-            except sqlite3.OperationalError as e:
-                if "interrupted" in str(e).lower():
+                cols = [d.name for d in cur.description]
+            except db.Error as e:
+                if getattr(e, "sqlstate", None) == "57014":          # query_canceled: statement_timeout
                     return _refuse(Refusal.TIMEOUT)
-                return _refuse(Refusal.EXEC, "query failed to execute (check column names)")
-            except sqlite3.Error:
+                if isinstance(e, db.psycopg.errors.SyntaxError | db.psycopg.errors.UndefinedColumn | db.psycopg.errors.UndefinedFunction
+                              | db.psycopg.errors.DatatypeMismatch | db.psycopg.errors.AmbiguousColumn):
+                    return _refuse(Refusal.EXEC, "query failed to execute (check column names)")
                 return _refuse(Refusal.EXEC, "query failed to execute")
         finally:
-            conn.close()
+            conn.close()                # rolls back: the transaction-local role and settings vanish with it
 
         truncated = len(rows) > self.row_cap
         return GatewayResult(
             ok=True, columns=cols, rows=rows[: self.row_cap], truncated=truncated,
             canonical_sql=canonical,
         )
-
-    def _create_scoped_views(self, conn: sqlite3.Connection) -> None:
-        # tenant_id was type-checked as int in __init__; formatting it is safe.
-        for name, spec in VIEWS.items():
-            conn.execute(f"CREATE TEMP VIEW {name} AS {spec['sql'].format(t=self.tenant_id)}")
