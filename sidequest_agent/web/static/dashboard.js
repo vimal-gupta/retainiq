@@ -20,10 +20,10 @@ function bindTip(hit,lift,lines){
 
 /* chart card: title, caption, table-view twin. render(host) draws the chart; table() returns {cols,rows} */
 function figure({title,caption,legend,render,table,cls}){
-  const f=el('section','fig '+(cls||'')),h=el('header'),t=el('h2',null,title),tg=el('button','tg','Table');tg.type='button';tg.setAttribute('aria-pressed','false');
+  const f=el('section','fig '+(cls||'')),h=el('header'),t=el('h2',null,title),tg=el('button','tg','Chart');tg.type='button';tg.setAttribute('aria-pressed','true');
   h.append(t,tg);f.append(h);if(caption)f.append(el('div','cap',caption));
   let lg=null;if(legend){lg=el('div','legend');legend.forEach(([c,l])=>{const i=el('i');i.style.background=c;const s=el('span');s.append(i,l);lg.append(s)});f.append(lg)}
-  const host=el('div');f.append(host);let asTable=false;
+  const host=el('div');f.append(host);let asTable=true;
   const card={el:f,draw(){host.replaceChildren();hideTip();if(asTable){const {cols,rows}=table(),tb=el('table','dt'),th=el('thead'),tr=el('tr');
       cols.forEach(c=>tr.append(el('th',null,c)));th.append(tr);tb.append(th);const body=el('tbody');
       rows.forEach(r=>{const x=el('tr');r.forEach(c=>x.append(el('td',null,c)));body.append(x)});tb.append(body);host.append(tb)}else render(host)}};

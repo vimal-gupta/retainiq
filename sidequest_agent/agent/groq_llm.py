@@ -1,17 +1,10 @@
-"""Adapter: Session 6 AIGateway -> agent LLM protocol.
+"""Adapter: AIGateway -> agent LLM protocol.
 
 Reuses the existing provider abstraction so the agent never touches a provider SDK.
 """
-import sys
-from pathlib import Path
-
 from sidequest_agent.agent.loop import LLMReply
 
-_S6 = Path(__file__).resolve().parents[2] / "week01" / "session06" / "src"
-if str(_S6) not in sys.path:
-    sys.path.insert(0, str(_S6))
-
-from gateway import AIGateway, ChatRequest, GroqProvider, Message  # noqa: E402  (session06 package)
+from sidequest_agent.llm_gateway import AIGateway, ChatRequest, GroqProvider, Message
 
 
 class GroqLLM:

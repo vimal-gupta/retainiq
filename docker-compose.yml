@@ -57,4 +57,6 @@ services:
 
 volumes:
   data:
+    name: ai-engineering_data     # pinned to the pre-extraction volumes so live clinic data survives the move
   pgdata:
+    name: ai-engineering_pgdata   # rename later with: docker run --rm -v old:/f -v new:/t alpine cp -a /f/. /t/

@@ -102,7 +102,9 @@ test('signing out returns to the sign-in form and clears the page', async () => 
 test('the dashboard draws its tiles and charts for a seeded clinic', async () => {
   const p = await loggedIn('smile');
   await until(() => p.d.querySelectorAll('.tile').length >= 4, 'the KPI tiles');
-  assert.ok(p.d.querySelectorAll('.fig svg').length >= 2, 'charts are drawn as SVG');
+  assert.ok(p.d.querySelectorAll('.fig table.dt').length >= 2, 'figures default to the table view');
+  p.d.querySelectorAll('.fig .tg').forEach(b => b.click());
+  assert.ok(p.d.querySelectorAll('.fig svg').length >= 2, 'charts are drawn as SVG once toggled');
   assert.match(p.text('dmeta'), /as of today/);
   noErrors(p); p.close();
 });

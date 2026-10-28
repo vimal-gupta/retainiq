@@ -36,6 +36,29 @@
     #askform{padding-top:8px}.actions{flex-wrap:wrap}.actions button{flex:1}
     .msg{max-width:100%}.opts button{padding:12px}
   }
+  @media (max-width:720px){
+    html,body{max-width:100%;overflow-x:hidden}
+    header{padding-top:8px;padding-bottom:8px}
+    nav{order:4;width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:2px}
+    nav::-webkit-scrollbar{display:none}
+    nav button{flex:none;padding:8px 12px;white-space:nowrap}
+    header h1{font-size:15px;flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #usermenu{order:3;width:100%;flex-wrap:nowrap;gap:6px;min-width:0}
+    #usermenu select{flex:1 1 0;min-width:0;width:auto}
+    #usermenu button{flex:none;min-height:36px}
+    #whoami{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #usermenu select:not(.hidden)+button{margin-left:0}
+    #usermenu #whoami:has(+select:not(.hidden)){flex:0 1 30%}
+    #log,#entry,#dash,#ap,#sp,#pp{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
+    .tile.hero .v{font-size:40px}.tile .v{font-size:24px}
+    .fig .legend{gap:8px 12px}
+    .fig table.dt,.card table.dt{display:block;overflow-x:auto;white-space:nowrap}
+    pre,.pwbox{max-width:100%;overflow-x:auto}
+    dialog{max-height:90dvh;overflow:auto}
+    dialog .actions{flex-wrap:wrap}dialog .actions button,dialog .actions .btnlink{flex:1 1 auto;justify-content:center}
+    dl{grid-template-columns:1fr}dt{margin-top:6px}
+    .dhead{flex-direction:column;align-items:stretch}
+  }
   #dash{overflow:auto;padding:16px;flex:1;transition:opacity .15s}#dash.loading{opacity:.55}
   .dw{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
   .dhead{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between}.dhead h1{font-size:18px;margin:0}

@@ -10,7 +10,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY shared ./shared
 COPY sidequest_agent ./sidequest_agent
-COPY week01/session06/src/gateway ./week01/session06/src/gateway
 
 # The database is PostgreSQL (the compose `db` service, or any managed Postgres via DATABASE_URL). Nothing is baked in:
 # the app creates its schema on start, and SEED_DEMO_DATA=1 fills an EMPTY database with synthetic demo clinics.
