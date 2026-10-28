@@ -19,6 +19,14 @@ MIN_ROLE = {
     "consent.update": "staff",
     "treatment.manage": "clinician",   # start / stage / complete / close a treatment
     "agent.ask": "clinician",
+    "inbox.view": "staff",             # patient messages (WhatsApp) and their threads
+    "messages.reply": "staff",         # reply in a thread, close or reopen it
+    "channels.manage": "admin",        # connect, verify and disconnect the clinic's WhatsApp number
+    "outreach.view": "staff",          # the 'to send' queue and the sequence list
+    "outreach.send": "staff",          # send, skip or retry a due step (a person always presses Send)
+    "outreach.manage": "admin",        # templates, sequences, the review link
+    "providers.list": "staff",         # the provider dropdown on a booking
+    "providers.manage": "admin",       # add providers, set their hours, retire them
     "clinic.catalog": "admin",         # the clinic's treatment list
     "users.manage": "admin",
     "import.run": "admin",             # bulk-load patients, treatments and visits from CSV, and undo it
@@ -43,6 +51,7 @@ KIND_PERMISSION = {
     "visit_outcome": "visit.outcome", "followup_done": "followup.manage", "consent": "consent.update",
     "episode_start": "treatment.manage", "episode_stage": "treatment.manage", "episode_close": "treatment.manage",
     "treatment_add": "clinic.catalog", "treatment_retire": "clinic.catalog",
+    "provider_add": "providers.manage", "provider_hours": "providers.manage", "provider_active": "providers.manage",
 }
 
 

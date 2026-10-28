@@ -8,10 +8,8 @@ Env: DATABASE_URL (PostgreSQL), SEED_DEMO_DATA=1 (fill an EMPTY database with sy
      TRUST_PROXY=1 (use X-Forwarded-For / CF-Connecting-IP for the client address behind a tunnel or proxy),
      ALLOW_DEMO_CODES=1 + DEMO_ACCESS_CODES="code:clinic_slug,..." + PLATFORM_ADMIN_CODES="code[:label],..."  (demo only, off by default)
 """
-import hashlib
 import hmac
 import os
-import re
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
@@ -26,6 +24,7 @@ from retainiq.auth.permissions import PLATFORM, commit_permissions
 from retainiq.auth.service import SESSION_TTL, AuthError, Principal
 from retainiq.transactions import DomainError
 from retainiq.transactions.tenants import TenantRegistry
+from retainiq.channel_gateway.service import ChannelError
 from retainiq.web.service import (MAX_QUESTION_CHARS, ChatService, ServiceError, parse_access_codes,
                                          parse_admin_codes)
 
@@ -53,6 +52,82 @@ class CommitRequest(BaseModel):
 class CategoryRequest(BaseModel):
     key: str = Field(max_length=40)
     label: str = Field(max_length=80)
+
+
+class SubscriptionRequest(BaseModel):
+    slug: str = Field(max_length=40)
+    plan_id: str = Field(max_length=40)
+    status: str = Field(default="active", max_length=10)
+    trial_days: int | None = Field(default=None, ge=1, le=90)
+
+
+class SlugRequest(BaseModel):
+    slug: str = Field(max_length=40)
+
+
+class InvoiceRequest(BaseModel):
+    slug: str = Field(max_length=40)
+    period: str = Field(max_length=7)
+    amount_paise: int | None = Field(default=None, ge=0, le=10**9)
+    due_on: str | None = Field(default=None, max_length=10)
+
+
+class PaymentRequest(BaseModel):
+    invoice_id: str = Field(max_length=64)
+    status: str = Field(max_length=10)
+    amount_paise: int | None = Field(default=None, ge=0, le=10**9)
+    note: str | None = Field(default=None, max_length=200)
+    external_ref: str | None = Field(default=None, max_length=80)
+    next_followup_on: str | None = Field(default=None, max_length=10)
+
+
+class ReplyRequest(BaseModel):
+    key: str = Field(max_length=64)          # the client's message id: sending the same key twice sends once
+    text: str = Field(max_length=1000)
+
+
+class ClosedRequest(BaseModel):
+    closed: bool
+
+
+class WhatsAppConnectRequest(BaseModel):
+    phone_number_id: str = Field(max_length=30)
+    business_account_id: str = Field(max_length=30)
+    display_phone: str = Field(default="", max_length=30)
+    access_token: str = Field(max_length=1000)
+
+
+class TemplateRequest(BaseModel):
+    name: str = Field(max_length=200)
+    language: str = Field(default="en", max_length=10)
+    label: str = Field(max_length=80)
+    body_preview: str | None = Field(default=None, max_length=1000)
+    variables: list[str] = Field(default_factory=list, max_length=8)
+
+
+class ActiveRequest(BaseModel):
+    active: bool
+
+
+class SequenceRequest(BaseModel):
+    name: str = Field(max_length=80)
+    kind: str = Field(max_length=20)
+    trigger: str | None = Field(default=None, max_length=20)
+    config: dict = Field(default_factory=dict)
+    steps: list[dict] = Field(max_length=6)
+
+
+class SkipRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=200)
+    stop: bool = False
+
+
+class BatchRequest(BaseModel):
+    ids: list[str] = Field(max_length=20)
+
+
+class ReviewLinkRequest(BaseModel):
+    url: str | None = Field(default=None, max_length=300)
 
 
 class MasterTreatmentRequest(BaseModel):
@@ -208,10 +283,11 @@ def create_app(service: ChatService | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         elif request.url.path == "/":
             response.headers["Cache-Control"] = "no-cache"      # the page always revalidates, and names the current script versions
+        elif request.url.path.startswith("/static/assets/"):
+            # Vite names every built file after its content (index-<hash>.js), so a URL never changes meaning: cache it for good.
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         elif request.url.path.startswith("/static/"):
-            # The page asks for /static/x.js?v=<hash of all static files>: that URL never changes content, so it can be cached for
-            # good (browsers and CDNs alike), and a deploy changes the hash. A request without a version always revalidates.
-            response.headers["Cache-Control"] = ("public, max-age=31536000, immutable" if "v" in request.query_params else "no-cache")
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     # ---- who is calling ------------------------------------------------------------------------------------------
@@ -253,7 +329,7 @@ def create_app(service: ChatService | None = None) -> FastAPI:
             return fn()
         except (ServiceError, AuthError) as e:
             raise HTTPException(e.status, e.message)
-        except DomainError as e:
+        except (DomainError, ChannelError) as e:
             raise HTTPException(e.status, {"message": e.message, **e.extra})
 
     # ---- pages and session --------------------------------------------------------------------------------------
@@ -261,26 +337,16 @@ def create_app(service: ChatService | None = None) -> FastAPI:
     def healthz():
         return {"ok": True}
 
-    page = {"stamp": None, "html": ""}
-
-    def versioned_index() -> str:
-        """index.html with ?v=<content hash> on every /static reference. Recomputed only when a file's mtime changes."""
-        files = sorted(STATIC.iterdir())
-        stamp = tuple((f.name, f.stat().st_mtime_ns) for f in files)
-        if page["stamp"] != stamp:
-            digest = hashlib.sha256()
-            for f in files:
-                digest.update(f.name.encode() + f.read_bytes())
-            version = digest.hexdigest()[:12]
-            page["html"] = re.sub(r'((?:src|href)="/static/[\w.]+)"', rf'\1?v={version}"', (STATIC / "index.html").read_text())
-            page["stamp"] = stamp
-        return page["html"]
-
     @app.get("/")
     def index():
-        return HTMLResponse(versioned_index())
+        # The built React app (web/ui -> web/static). index.html names the current hashed bundles, so it always revalidates.
+        page = STATIC / "index.html"
+        if not page.is_file():
+            return HTMLResponse("<h1>UI not built</h1><p>Run <code>npm ci && npm run build</code> in retainiq/web/ui.</p>", status_code=503)
+        return HTMLResponse(page.read_text())
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")      # the page's scripts and stylesheet (no secrets here)
+    STATIC.mkdir(exist_ok=True)
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")      # the built bundles and stylesheet (no secrets here)
 
     @app.get("/api/config")
     def config():
@@ -429,6 +495,150 @@ def create_app(service: ChatService | None = None) -> FastAPI:
             raise HTTPException(403, "Your role does not allow this.")
         return run(lambda: svc().treatment_catalog(p.slug, include_retired=all))
 
+    # ---- messaging: the webhook is authenticated by the provider's signature (no session), everything else by permission ----------
+    @app.get("/api/webhooks/whatsapp")
+    def whatsapp_verify(request: Request):
+        """Meta's subscribe handshake: echoes hub.challenge only when the verify token matches."""
+        challenge = run(lambda: svc().channels.verify_challenge("whatsapp", dict(request.query_params)))
+        if challenge is None:
+            raise HTTPException(403, "Verification failed.")
+        return Response(challenge, media_type="text/plain")
+
+    @app.post("/api/webhooks/whatsapp")
+    async def whatsapp_webhook(request: Request):
+        if not svc().webhook_limiter.allow(client_ip(request)):
+            raise HTTPException(429, "Too many requests.")
+        body = await request.body()
+        if len(body) > 1_000_000:
+            raise HTTPException(413, "Too large.")
+        return run(lambda: svc().channels.handle_webhook("whatsapp", body, request.headers.get("x-hub-signature-256")))
+
+    def inbox_limit(p: Principal):
+        if not svc().inbox_limiter.allow(p.actor):
+            raise HTTPException(429, "Too many requests. Please wait a moment.")
+
+    @app.get("/api/inbox")
+    def inbox(status: str = "open", p: Principal = Depends(need("inbox.view"))):
+        inbox_limit(p)
+        return run(lambda: svc().channels.inbox(p.slug, status))
+
+    @app.get("/api/conversations/{conversation_id}")
+    def conversation(conversation_id: str, p: Principal = Depends(need("inbox.view"))):
+        inbox_limit(p)
+        return run(lambda: svc().channels.thread(p.slug, conversation_id, p.actor))
+
+    @app.post("/api/conversations/{conversation_id}/read")
+    def conversation_read(conversation_id: str, p: Principal = Depends(need("inbox.view"))):
+        run(lambda: svc().channels.mark_read(p.slug, conversation_id))
+        return {"ok": True}
+
+    @app.post("/api/conversations/{conversation_id}/reply")
+    def conversation_reply(conversation_id: str, req: ReplyRequest, p: Principal = Depends(need("messages.reply"))):
+        if not svc().reply_limiter.allow(p.slug):
+            raise HTTPException(429, "Too many messages. Please wait a moment.")
+        return run(lambda: svc().channels.reply(p.slug, conversation_id, req.text, req.key, p.actor))
+
+    @app.post("/api/conversations/{conversation_id}/closed")
+    def conversation_closed(conversation_id: str, req: ClosedRequest, p: Principal = Depends(need("messages.reply"))):
+        return run(lambda: svc().channels.set_closed(p.slug, conversation_id, req.closed, p.actor))
+
+    @app.get("/api/channels")
+    def channels(p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: {"accounts": svc().channels.accounts(p.slug), "can_store_credentials": svc().channels.secrets is not None})
+
+    @app.post("/api/channels/whatsapp")
+    def channel_connect(req: WhatsAppConnectRequest, p: Principal = Depends(need("channels.manage"))):
+        """Stores the clinic's token encrypted, then checks it with Meta. The token is never returned or logged."""
+        def work():
+            svc().channels.connect_whatsapp(p.slug, p.actor, phone_number_id=req.phone_number_id.strip(), business_account_id=req.business_account_id.strip(),
+                                            display_phone=req.display_phone.strip(), access_token=req.access_token)
+            return svc().channels.verify_account(p.slug, p.actor)
+        return run(work)
+
+    @app.post("/api/channels/whatsapp/verify")
+    def channel_verify(p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: svc().channels.verify_account(p.slug, p.actor))
+
+    @app.post("/api/channels/whatsapp/disable")
+    def channel_disable(p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: svc().channels.disable(p.slug, p.actor))
+
+    @app.post("/api/admin/platform/probes/run")
+    def admin_run_probes(p: Principal = Depends(need("platform.admin", clinic=False))):
+        """One health check per connected number, recorded for the gateway panel."""
+        return admin_call(p, lambda s, actor: s.channels.probe_all())
+
+    # ---- outreach: approved templates, sequences, and the queue a person works through -------------------------------------------
+    def outreach_limit(p: Principal):
+        if not svc().outreach_limiter.allow(p.slug):
+            raise HTTPException(429, "Too many requests. Please wait a moment.")
+
+    @app.get("/api/outreach/queue")
+    def outreach_queue(p: Principal = Depends(need("outreach.view"))):
+        outreach_limit(p)
+        return run(lambda: svc().outreach.queue(p.slug))
+
+    @app.post("/api/outreach/runs/{run_id}/send")
+    def outreach_send(run_id: str, p: Principal = Depends(need("outreach.send"))):
+        outreach_limit(p)
+        return run(lambda: svc().outreach.send_run(p.slug, run_id, p.actor))
+
+    @app.post("/api/outreach/runs/{run_id}/skip")
+    def outreach_skip(run_id: str, req: SkipRequest, p: Principal = Depends(need("outreach.send"))):
+        outreach_limit(p)
+        return run(lambda: svc().outreach.skip_run(p.slug, run_id, p.actor, req.reason, req.stop))
+
+    @app.post("/api/outreach/runs/{run_id}/retry")
+    def outreach_retry(run_id: str, p: Principal = Depends(need("outreach.send"))):
+        outreach_limit(p)
+        return run(lambda: svc().outreach.retry_run(p.slug, run_id, p.actor))
+
+    @app.post("/api/outreach/send-batch")
+    def outreach_send_batch(req: BatchRequest, p: Principal = Depends(need("outreach.send"))):
+        outreach_limit(p)
+        return run(lambda: svc().outreach.send_batch(p.slug, req.ids, p.actor))
+
+    @app.get("/api/outreach/sequences")
+    def outreach_sequences(p: Principal = Depends(need("outreach.view"))):
+        return run(lambda: svc().outreach.sequences(p.slug))
+
+    @app.post("/api/outreach/sequences")
+    def outreach_sequence_create(req: SequenceRequest, p: Principal = Depends(need("outreach.manage"))):
+        return run(lambda: svc().outreach.save_sequence(p.slug, p.actor, req.model_dump()))
+
+    @app.post("/api/outreach/sequences/{sequence_id}")
+    def outreach_sequence_update(sequence_id: str, req: SequenceRequest, p: Principal = Depends(need("outreach.manage"))):
+        return run(lambda: svc().outreach.save_sequence(p.slug, p.actor, req.model_dump(), sequence_id))
+
+    @app.post("/api/outreach/sequences/{sequence_id}/active")
+    def outreach_sequence_active(sequence_id: str, req: ActiveRequest, p: Principal = Depends(need("outreach.manage"))):
+        return run(lambda: svc().outreach.set_sequence_active(p.slug, p.actor, sequence_id, req.active))
+
+    @app.get("/api/outreach/templates")
+    def outreach_templates(all: bool = False, p: Principal = Depends(need("outreach.view"))):
+        if all and not p.can("outreach.manage"):
+            raise HTTPException(403, "Your role does not allow this.")
+        return run(lambda: {"templates": svc().outreach.templates(p.slug, include_retired=all), "review_link": svc().outreach.review_link(p.slug)})
+
+    @app.post("/api/outreach/templates")
+    def outreach_template_add(req: TemplateRequest, p: Principal = Depends(need("outreach.manage"))):
+        return run(lambda: svc().outreach.add_template(p.slug, p.actor, req.model_dump()))
+
+    @app.post("/api/outreach/templates/{template_id}/active")
+    def outreach_template_active(template_id: str, req: ActiveRequest, p: Principal = Depends(need("outreach.manage"))):
+        return run(lambda: svc().outreach.set_template_active(p.slug, p.actor, template_id, req.active))
+
+    @app.post("/api/outreach/review-link")
+    def outreach_review_link(req: ReviewLinkRequest, p: Principal = Depends(need("outreach.manage"))):
+        return run(lambda: svc().outreach.set_review_link(p.slug, p.actor, req.url))
+
+    @app.get("/api/providers")
+    def providers(all: bool = False, p: Principal = Depends(need("providers.list"))):
+        """The clinic's providers with their weekly hours. `all=true` (settings) includes retired ones and needs the manage permission."""
+        if all and not p.can("providers.manage"):
+            raise HTTPException(403, "Your role does not allow this.")
+        return run(lambda: svc().provider_list(p.slug, include_inactive=all))
+
     @app.get("/api/dashboard")
     def dashboard(p: Principal = Depends(need("dashboard.view"))):
         return run(lambda: svc().dashboard(p.slug))
@@ -455,6 +665,37 @@ def create_app(service: ChatService | None = None) -> FastAPI:
     @app.get("/api/admin/audit")
     def admin_audit(limit: int = 50, p: Principal = Depends(need("platform.admin", clinic=False))):
         return admin_call(p, lambda s, actor: s.platform.audit(limit))
+
+    # ---- the platform panel: aggregates and the internal billing ledger. No patient, visit or message is reachable from these. ----
+    @app.get("/api/admin/platform/overview")
+    def admin_platform_overview(p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.platform.platform_overview())
+
+    @app.get("/api/admin/platform/tenants")
+    def admin_platform_tenants(tier: str | None = None, status: str | None = None, q: str | None = None,
+                               p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.platform.platform_tenants(tier, status, q))
+
+    @app.get("/api/admin/platform/billing")
+    def admin_platform_billing(p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.platform.platform_billing())
+
+    @app.post("/api/admin/platform/subscriptions")
+    def admin_assign_plan(req: SubscriptionRequest, p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.platform.assign_plan(actor, req.slug, req.plan_id, req.status, req.trial_days))
+
+    @app.post("/api/admin/platform/subscriptions/cancel")
+    def admin_cancel_subscription(req: SlugRequest, p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.platform.cancel_subscription(actor, req.slug))
+
+    @app.post("/api/admin/platform/invoices")
+    def admin_create_invoice(req: InvoiceRequest, p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.platform.create_invoice(actor, req.slug, req.period, amount_paise=req.amount_paise, due_on=req.due_on))
+
+    @app.post("/api/admin/platform/payments")
+    def admin_record_payment(req: PaymentRequest, p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.platform.record_payment(
+            actor, req.invoice_id, req.status, note=req.note, next_followup_on=req.next_followup_on, external_ref=req.external_ref, amount_paise=req.amount_paise))
 
     @app.post("/api/admin/categories")
     def admin_add_category(req: CategoryRequest, p: Principal = Depends(need("platform.admin", clinic=False))):

@@ -155,8 +155,8 @@ class PolicyGateway:
                 if not self.reader_dsn:
                     conn.execute("SET LOCAL ROLE rq_reader")
                 conn.execute(f"SET LOCAL statement_timeout = {int(self.timeout_s * 1000)}")     # an int: nothing to inject
-                conn.execute("SELECT set_config('rq.tenant', ?, true), set_config('rq.as_of', ?, true)",
-                             (self.tenant_id, self.as_of))
+                conn.execute("SELECT set_config('rq.tenant', ?, true), set_config('rq.as_of', ?, true), set_config('rq.tz', ?, true)",
+                             (self.tenant_id, self.as_of, os.environ.get("CLINIC_TZ", "Asia/Kolkata")))
                 cur = conn.execute(bounded, params)
                 rows = cur.fetchall()
                 cols = [d.name for d in cur.description]

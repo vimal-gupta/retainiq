@@ -113,6 +113,10 @@ class AppointmentFields(_EpisodeChoice):
     date: date
     time: str
     notes: str | None = Field(default=None, max_length=500)
+    provider_id: str | None = None                                       # who sees the patient (optional: clinics without providers book as before)
+    duration_minutes: int | None = Field(default=None, ge=5, le=480)     # omitted = the default slot (30 minutes) once a provider is chosen
+
+    _provider = field_validator("provider_id")(_uuid)     # NOT `_pid`: that name belongs to the parent's patient_id validator and would replace it
 
     @field_validator("time")
     @classmethod
@@ -282,10 +286,70 @@ class TreatmentNameFields(_Fields):
         return v
 
 
+class HoursBlock(_Fields):
+    weekday: int = Field(ge=0, le=6)          # 0 = Monday
+    start: str
+    end: str
+
+    @field_validator("start", "end")
+    @classmethod
+    def _hhmm(cls, v):
+        if (t := norm_time(v)) is None:
+            raise ValueError("must be HH:MM")
+        return t
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        if self.start >= self.end:
+            raise ValueError("the end must be after the start")
+        return self
+
+
+def _check_blocks(blocks: list[HoursBlock]) -> list[HoursBlock]:
+    seen: dict[int, list[HoursBlock]] = {}
+    for b in sorted(blocks, key=lambda b: (b.weekday, b.start)):
+        prev = seen.setdefault(b.weekday, [])
+        if prev and b.start < prev[-1].end:
+            raise ValueError("working blocks on the same day must not overlap")
+        prev.append(b)
+    return blocks
+
+
+class ProviderAddFields(_Fields):
+    display_name: str = Field(min_length=2, max_length=100)
+    role: str = Field(default="dentist", min_length=1, max_length=40)
+    hours: list[HoursBlock] = Field(default_factory=list, max_length=28)
+
+    @field_validator("display_name", "role")
+    @classmethod
+    def _tidy(cls, v):
+        return " ".join(v.split())
+
+    _blocks = field_validator("hours")(_check_blocks)
+
+
+class ProviderHoursFields(_Fields):
+    """Replace a provider's weekly working blocks."""
+    provider_id: str
+    hours: list[HoursBlock] = Field(max_length=28)
+
+    _pid = field_validator("provider_id")(_uuid)
+    _blocks = field_validator("hours")(_check_blocks)
+
+
+class ProviderActiveFields(_Fields):
+    provider_id: str
+    active: bool
+
+    _pid = field_validator("provider_id")(_uuid)
+
+
 KINDS: dict[str, type[_Fields]] = {"appointment": AppointmentFields, "followup": FollowUpFields,
                                    "lead": LeadFields, "patient": PatientFields, "consent": ConsentFields,
                                    "visit_outcome": VisitOutcomeFields, "visit": VisitFields,
                                    "followup_done": FollowUpDoneFields,
                                    "episode_close": EpisodeCloseFields,
                                    "episode_start": EpisodeStartFields, "episode_stage": EpisodeStageFields,
-                                   "treatment_add": TreatmentNameFields, "treatment_retire": TreatmentNameFields}
+                                   "treatment_add": TreatmentNameFields, "treatment_retire": TreatmentNameFields,
+                                   "provider_add": ProviderAddFields, "provider_hours": ProviderHoursFields,
+                                   "provider_active": ProviderActiveFields}

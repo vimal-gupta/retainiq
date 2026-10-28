@@ -297,7 +297,10 @@ def test_the_schema_can_be_applied_to_a_brand_new_database(empty_db):
     master_data.apply_schema(c)
     master_data.apply_schema(c)
     assert c.execute("select count(*) from organizations").fetchone() == (0,)
-    assert c.execute("select count(*) from information_schema.views where table_schema='public' and table_name like '%_v1'").fetchone()[0] == len(__import__("retainiq.data.views", fromlist=["VIEWS"]).VIEWS)
+    from retainiq.data.platform_views import PLATFORM_VIEWS
+    from retainiq.data.views import VIEWS
+    found = {r[0] for r in c.execute("select table_name from information_schema.views where table_schema='public' and table_name like '%_v1'").fetchall()}
+    assert found == set(VIEWS) | set(PLATFORM_VIEWS)
     c.close()
 
 

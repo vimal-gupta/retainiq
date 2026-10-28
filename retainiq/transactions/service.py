@@ -20,15 +20,17 @@ from retainiq.data import db
 
 from retainiq.transactions import catalog
 from retainiq.drafting.normalize import clinic_today, clinic_zone, to_local
-from retainiq.transactions.models import (KINDS, AppointmentFields, ConsentFields, EpisodeCloseFields, EpisodeStageFields, EpisodeStartFields, FollowUpDoneFields, FollowUpFields, LeadFields, TreatmentNameFields,
+from retainiq.transactions.models import (KINDS, AppointmentFields, ConsentFields, EpisodeCloseFields, EpisodeStageFields, EpisodeStartFields, FollowUpDoneFields, FollowUpFields, LeadFields, ProviderActiveFields, ProviderAddFields, ProviderHoursFields, TreatmentNameFields,
                                                  NewPatient, PatientFields, VisitFields, VisitOutcomeFields)
 
 DRAFT_TTL_S = 24 * 3600
 OPEN_EPISODE = "('enquiry', 'contacted', 'booked', 'active')"
 FOLLOWUP_LOCAL_HOUR = 10
+DEFAULT_SLOT_MINUTES = 30   # same default the schedule views use (retainiq.data.views.DEFAULT_SLOT_MINUTES)
 STAGES_ORDER = ("enquiry", "contacted", "booked", "active")
 AUDIT_ACTION = {"consent": "consent.updated", "episode_start": "episode.started", "episode_stage": "episode.stage_changed",
-                "treatment_add": "treatment.added", "treatment_retire": "treatment.retired"}  # default is f"{kind}.created"
+                "treatment_add": "treatment.added", "treatment_retire": "treatment.retired",
+                "provider_add": "provider.added", "provider_hours": "provider.hours_changed", "provider_active": "provider.active_changed"}  # default is f"{kind}.created"
 
 def actor_user_id(actor: str | None) -> str | None:
     """'user:<id>' -> the real user's id (audit_logs.user_id, created_by_user_id); labels like 'web:ab12' have none."""
@@ -184,6 +186,7 @@ class CommandService:
                 "episode_close": self._episode_close,
                 "episode_start": self._episode_start, "episode_stage": self._episode_stage,
                 "treatment_add": self._treatment_add, "treatment_retire": self._treatment_retire,
+                "provider_add": self._provider_add, "provider_hours": self._provider_hours, "provider_active": self._provider_active,
             }[kind](c, org, data, ctx)
 
             result = CommitResult(proposal_id, kind, entity_type, entity_id, summary)
@@ -521,10 +524,76 @@ class CommandService:
             c.execute("UPDATE treatment_episodes SET status='booked', updated_at=? WHERE organization_id=? AND id=?",
                       (_now_iso(), org, episode_id))
         visit_id = str(uuid.uuid4())
-        c.execute("INSERT INTO visits (id, organization_id, treatment_episode_id, visit_date, status, notes, created_by_user_id) "
-                  "VALUES (?, ?, ?, ?, 'scheduled', ?, ?)", (visit_id, org, episode_id, _utc(f.date, f.time), f.notes, ctx["user_id"]))
+        starts = _utc(f.date, f.time)
+        minutes = None
+        if f.provider_id:
+            minutes = f.duration_minutes or DEFAULT_SLOT_MINUTES
+            self._check_provider_free(c, org, f.provider_id, starts, minutes)
+        elif f.duration_minutes:
+            raise DomainError(422, "Choose a provider to set a duration.", errors={"provider_id": "choose a provider"})
+        c.execute("INSERT INTO visits (id, organization_id, treatment_episode_id, visit_date, status, notes, created_by_user_id, provider_id, duration_minutes) "
+                  "VALUES (?, ?, ?, ?, 'scheduled', ?, ?, ?, ?)", (visit_id, org, episode_id, starts, f.notes, ctx["user_id"], f.provider_id, minutes))
         who = f"{name} (new patient)" if is_new else name
         return "visit", visit_id, f"Appointment booked for {who} on {f.date.isoformat()} at {f.time}."
+
+    def _check_provider_free(self, c, org: str, provider_id: str, starts: str, minutes: int) -> None:
+        """The provider must exist, be active, and have nothing else (scheduled or completed) overlapping [starts, starts + minutes).
+        Runs inside the commit transaction, which is serialised per clinic, so two bookings cannot both pass."""
+        row = c.execute("SELECT display_name, active FROM providers WHERE organization_id = ? AND id = ?", (org, provider_id)).fetchone()
+        if not row or not row[1]:
+            raise DomainError(422, "Choose an active provider from the list.", errors={"provider_id": "choose a provider from the list"})
+        clash = c.execute(
+            "SELECT 1 FROM visits WHERE organization_id = ? AND provider_id = ? AND status IN ('scheduled', 'completed') "
+            "AND visit_date::timestamptz < ?::timestamptz + make_interval(mins => ?) "
+            "AND visit_date::timestamptz + make_interval(mins => COALESCE(duration_minutes, ?)) > ?::timestamptz",
+            (org, provider_id, starts, minutes, DEFAULT_SLOT_MINUTES, starts)).fetchone()
+        if clash:
+            raise DomainError(409, f"{row[0]} already has an appointment at that time.", errors={"time": "the provider is busy then"})
+
+    # ---- providers -----------------------------------------------------------
+    def providers(self, slug: str, include_inactive: bool = False) -> list[dict]:
+        org = self.tenants[slug]
+        c = self._connect()
+        try:      # close() returns the connection to the pool; a bare `with` does not (psycopg leaves pooled connections open)
+            rows = c.execute("SELECT id, display_name, role, active FROM providers WHERE organization_id = ? "
+                             + ("" if include_inactive else "AND active = 1 ") + "ORDER BY display_name", (org,)).fetchall()
+            hours: dict[str, list] = {}
+            for pid, wd, st, en in c.execute("SELECT provider_id, weekday, start_time, end_time FROM provider_hours WHERE organization_id = ? "
+                                             "ORDER BY weekday, start_time", (org,)).fetchall():
+                hours.setdefault(pid, []).append({"weekday": wd, "start": st, "end": en})
+        finally:
+            c.close()
+        return [{"provider_id": i, "display_name": n, "role": r, "active": bool(a), "hours": hours.get(i, [])} for i, n, r, a in rows]
+
+    def _write_hours(self, c, org: str, provider_id: str, blocks) -> None:
+        c.execute("DELETE FROM provider_hours WHERE organization_id = ? AND provider_id = ?", (org, provider_id))
+        for b in blocks:
+            c.execute("INSERT INTO provider_hours (organization_id, provider_id, weekday, start_time, end_time) VALUES (?, ?, ?, ?, ?)",
+                      (org, provider_id, b.weekday, b.start, b.end))
+
+    def _provider_add(self, c, org: str, f: ProviderAddFields, ctx: dict):
+        if c.execute("SELECT 1 FROM providers WHERE organization_id = ? AND display_name = ?", (org, f.display_name)).fetchone():
+            raise DomainError(409, f"{f.display_name} is already in the list.", errors={"display_name": "already in the list"})
+        pid = str(uuid.uuid4())
+        c.execute("INSERT INTO providers (id, organization_id, display_name, role) VALUES (?, ?, ?, ?)", (pid, org, f.display_name, f.role))
+        self._write_hours(c, org, pid, f.hours)
+        return "provider", pid, f"{f.display_name} added."
+
+    def _provider_hours(self, c, org: str, f: ProviderHoursFields, ctx: dict):
+        row = c.execute("SELECT display_name FROM providers WHERE organization_id = ? AND id = ?", (org, f.provider_id)).fetchone()
+        if not row:
+            raise DomainError(404, "That provider is not in this clinic's list.")
+        self._write_hours(c, org, f.provider_id, f.hours)
+        return "provider", f.provider_id, f"Working hours updated for {row[0]}."
+
+    def _provider_active(self, c, org: str, f: ProviderActiveFields, ctx: dict):
+        row = c.execute("SELECT display_name, active FROM providers WHERE organization_id = ? AND id = ?", (org, f.provider_id)).fetchone()
+        if not row:
+            raise DomainError(404, "That provider is not in this clinic's list.")
+        if bool(row[1]) == f.active:
+            raise DomainError(409, f"{row[0]} is already {'active' if f.active else 'retired'}.")
+        c.execute("UPDATE providers SET active = ? WHERE organization_id = ? AND id = ?", (int(f.active), org, f.provider_id))
+        return "provider", f.provider_id, f"{row[0]} {'is available again' if f.active else 'retired; existing appointments keep them'}."
 
     def _followup(self, c, org: str, f: FollowUpFields, ctx: dict):
         self._future(f.due_date)

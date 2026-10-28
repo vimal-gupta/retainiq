@@ -30,7 +30,11 @@ from retainiq.auth.service import AuthService, Principal
 from retainiq.auth.users import UserService
 from retainiq.imports import convert
 from retainiq.imports.service import ImportService
+from retainiq.channel_gateway.crypto import SecretBox
+from retainiq.channel_gateway.service import ChannelService
+from retainiq.channel_gateway.whatsapp import WhatsAppCloud
 from retainiq.ratelimit import SlidingWindowLimiter  # noqa: F401  (re-exported)
+from retainiq.sequences.service import OutreachService
 from retainiq.transactions import CommandService, CommitResult, DomainError
 from retainiq.transactions.platform import PlatformService
 from retainiq.transactions.reminders import ReminderService
@@ -84,6 +88,7 @@ class ChatService:
         max_concurrent: int = 2, audit_path: Path | str | None = None,
         clock: Callable[[], float] = time.time, today: Callable[[], date] | None = None, master_data: dict | None = None,
         admin_codes: dict[str, str] | None = None, snapshot: str | None = None, allow_demo_codes: bool | None = None, scrypt_n: int | None = None,
+        channel_providers: dict | None = None, channel_secrets=None,
     ):
         unknown = set(access_codes.values()) - set(tenants)
         if unknown:
@@ -105,6 +110,15 @@ class ChatService:
         self.today = today or clinic_today
         self.commands = CommandService(dsn, tenants, today=self.today, master_data=master_data)
         self.write_limiter = SlidingWindowLimiter(20, 60.0)
+        # Messaging channels. Defaults read the environment (WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, CHANNEL_SECRET_KEY); with no secrets
+        # configured every webhook is refused and no credential can be stored. Tests pass fakes.
+        self.channels = ChannelService(dsn, tenants, channel_providers if channel_providers is not None else {"whatsapp": WhatsAppCloud()},
+                                       channel_secrets if channel_secrets is not None else SecretBox.from_env())
+        self.outreach = OutreachService(dsn, tenants, self.channels, lambda: self.today())
+        self.outreach_limiter = SlidingWindowLimiter(120, 60.0)
+        self.webhook_limiter = SlidingWindowLimiter(600, 60.0)
+        self.reply_limiter = SlidingWindowLimiter(60, 60.0)
+        self.inbox_limiter = SlidingWindowLimiter(120, 60.0)
         self.reminders = ReminderService(self.commands)
         self.auth = AuthService(dsn, scrypt_n=scrypt_n)
         self.users = UserService(self.auth)
@@ -152,10 +166,22 @@ class ChatService:
             raise ServiceError(401, "Invalid access code.")
         return slug
 
+    def _record_llm_usage(self, slug: str, feature: str, tokens: int) -> None:
+        """One counts-only row per LLM-backed request, for the platform panel. Never the text, and never allowed to fail the request."""
+        try:
+            c = self.commands._connect()
+            try:
+                c.execute("INSERT INTO llm_usage (id, organization_id, feature, total_tokens) VALUES (?, ?, ?, ?)",
+                          (str(uuid.uuid4()), self.tenants.get(slug), feature, int(tokens)))
+            finally:
+                c.close()
+        except Exception:
+            pass
+
     def ask(self, access_code: str, question: str) -> ChatOutcome:
         return self.ask_for_clinic(self.resolve_code(access_code), question)
 
-    def _guarded(self, slug: str, text: str, rid: str, fn):
+    def _guarded(self, slug: str, text: str, rid: str, fn, feature: str = "agent"):
         """Shared admission control for every LLM-backed operation: validation, rate limit,
         daily token budget, concurrency cap, error mapping. `fn(gateway)` returns (result, tokens)."""
         if slug not in self.tenants:
@@ -184,6 +210,7 @@ class ChatService:
             self._slots.release()
         with self._lock:
             self._tokens_today += tokens
+        self._record_llm_usage(slug, feature, tokens)
         return result
 
     def ask_for_clinic(self, slug: str, question: str, *, rid: str | None = None) -> ChatOutcome:
@@ -214,7 +241,7 @@ class ChatService:
         rid = rid or uuid.uuid4().hex[:12]
         names = [{"id": t["id"], "name": t["name"]} for t in self.commands.treatments(slug)["treatments"] if t["active"]] if slug in self.tenants else None
         result: DraftResult = self._guarded(
-            slug, text, rid, lambda gw, t: (lambda r: (r, r.tokens))(Drafter(self.llm, gw, self.today, treatments=names).draft(t)))
+            slug, text, rid, lambda gw, t: (lambda r: (r, r.tokens))(Drafter(self.llm, gw, self.today, treatments=names).draft(t)), feature="draft")
         self._audit(rid=rid, event="drafted", clinic=slug, text=text.strip(), kind=result.kind,
                     status=result.status, missing=result.missing, tokens=result.tokens)
         result.request_id = rid
@@ -252,6 +279,7 @@ class ChatService:
             self._slots.release()
         with self._lock:
             self._tokens_today += out.tokens
+        self._record_llm_usage(slug, "import_convert", out.tokens)
         self._audit(rid=rid, event="import_converted", clinic=slug, actor=actor, chars=len(text), chunks=out.chunks,
                     counts=out.counts, tokens=out.tokens)
         return {"csvs": out.csvs, "counts": out.counts, "warnings": out.warnings, "tokens": out.tokens}
@@ -276,7 +304,16 @@ class ChatService:
             return []
         if not self.search_limiter.allow(slug):
             raise ServiceError(429, "Searching too fast.")
-        return find_patients(self.gateway(slug), q, 8)
+        found = find_patients(self.gateway(slug), q, 8)
+        digits = "".join(ch for ch in q if ch.isdigit())
+        if len(digits) >= 4:        # a phone number (or part of one): contact details are staff-visible here, so this reads the table directly, tenant-filtered
+            with pg.read(self.dsn) as conn:
+                rows = conn.execute(
+                    "SELECT id, name, phone, communication_consent_status FROM patients WHERE organization_id = ? "
+                    "AND regexp_replace(phone, '[^0-9]', '', 'g') LIKE ? ORDER BY name LIMIT 8", (self.tenants[slug], "%" + digits + "%")).fetchall()
+            seen = {f["patient_id"] for f in found}
+            found += [{"patient_id": i, "name": n or "(no name)", "detail": f"phone {ph}", "consent_status": cs} for i, n, ph, cs in rows if i not in seen]
+        return found[:8]
 
     def patient_profile(self, slug: str, patient_id: str, actor: str) -> dict:
         """Human-facing read model (includes contact details). No LLM, tenant-scoped, every view audited."""
@@ -300,7 +337,12 @@ class ChatService:
             raise ServiceError(403, "Unknown clinic.")
         if not self.dashboard_limiter.allow(slug):
             raise ServiceError(429, "Too many requests. Please wait a moment.")
-        return load_dashboard(self.dsn, self.tenants[slug], self.today(), self.snapshot)
+        d = load_dashboard(self.dsn, self.tenants[slug], self.today(), self.snapshot)
+        waiting = self.channels.waiting_summary(slug)
+        d["waiting_replies"] = waiting["count"]                         # open conversations whose last message is from the other side
+        d["waiting"] = waiting
+        d["sequences"] = [{"sequence_id": q["sequence_id"], "name": q["name"], "kind": q["kind"], "active": q["active"], **q["stats"]} for q in self.outreach.sequences(slug)]
+        return d
 
     def prepare_reminder(self, slug: str, reminder_id: str, actor: str) -> dict:
         if slug not in self.tenants:
@@ -341,6 +383,11 @@ class ChatService:
         if not include_retired:
             cat["treatments"] = [t for t in cat["treatments"] if t["active"]]
         return cat
+
+    def provider_list(self, slug: str, include_inactive: bool = False) -> list[dict]:
+        if slug not in self.tenants:
+            raise ServiceError(403, "Unknown clinic.")
+        return self.commands.providers(slug, include_inactive)
 
     # ---- demo access codes (off by default): a code is EITHER a clinic credential OR a platform-admin credential ------
     def _admin_label(self, code: str) -> str | None:
