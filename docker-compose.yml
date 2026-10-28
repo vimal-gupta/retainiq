@@ -32,8 +32,21 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql://retainiq:${POSTGRES_PASSWORD:-retainiq-dev}@db:5432/retainiq}
     depends_on:
       db: {condition: service_healthy}
-    ports: ["8000:8000"]
+    ports:
+      - "8000:8000"
+      - "127.0.0.1:9100:9100"            # the WhatsApp simulator's patient-phone page (profile `demo`); loopback only, nothing listens unless it runs
     volumes: ["data:/app/data"]
+    restart: unless-stopped
+  metasim:
+    # DEMO ONLY. A stand-in for Meta's WhatsApp Cloud API plus a "patient phone" page at http://localhost:9100 (this machine only).
+    # It shares the web container's network, so the app reaches it at 127.0.0.1:9100 and it reaches the app at 127.0.0.1:8000.
+    # Needs in .env: WHATSAPP_API_BASE=http://127.0.0.1:9100, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, CHANNEL_SECRET_KEY.
+    image: retainiq
+    env_file: .env
+    network_mode: "service:web"
+    command: ["python", "-m", "retainiq.demo.meta_sim", "--host", "0.0.0.0", "--port", "9100", "--app", "http://127.0.0.1:8000", "--phone-number-id", "${DEMO_PHONE_NUMBER_ID:-109876543210}"]
+    depends_on: [web]
+    profiles: [demo]
     restart: unless-stopped
   slack:
     image: retainiq
