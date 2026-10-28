@@ -8,8 +8,7 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
 
-COPY shared ./shared
-COPY sidequest_agent ./sidequest_agent
+COPY retainiq ./retainiq
 
 # The database is PostgreSQL (the compose `db` service, or any managed Postgres via DATABASE_URL). Nothing is baked in:
 # the app creates its schema on start, and SEED_DEMO_DATA=1 fills an EMPTY database with synthetic demo clinics.
@@ -23,4 +22,4 @@ EXPOSE 8000
 HEALTHCHECK CMD python -c "import urllib.request as u; u.urlopen('http://localhost:8000/healthz')" || exit 1
 
 # Single worker: rate limits and token budget are in-process state.
-CMD ["uvicorn", "sidequest_agent.web.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["uvicorn", "retainiq.web.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

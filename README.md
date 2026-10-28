@@ -13,5 +13,5 @@ Extracted from the `ai-engineering` learning repo, with history preserved for th
 See comments at the top of `docker-compose.yml` for first-run account creation and the Cloudflare tunnel.
 
 ## Layout
-- `sidequest_agent/` application (agent, policy_gateway, transactions, imports, drafting, auth, web, llm_gateway)
-- `shared/retainiq_data/` schema, DB layer, views, fixtures, migration tool
+- `retainiq/` application (agent, policy_gateway, transactions, imports, drafting, auth, web, llm_gateway)
+- `retainiq/data/` schema, DB layer, views, fixtures, migration tool

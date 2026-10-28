@@ -1,5 +1,5 @@
-sidequest_agent/agent_trace.jsonl
-shared/retainiq_data/retainiq.db
+retainiq/agent_trace.jsonl
+retainiq/data/retainiq.db
 agent_trace.jsonl
 .env
 __pycache__/

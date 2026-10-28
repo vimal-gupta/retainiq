@@ -1,7 +1,7 @@
 # First run (accounts are not created by the app itself):
 #   docker compose up -d web          # starts Postgres, then the app (which creates the schema)
-#   docker compose exec web python -m sidequest_agent.admin create-platform-admin --email you@example.com --name "You"
-#   docker compose exec web python -m sidequest_agent.admin create-clinic --slug myclinic --name "My Clinic" --category dental \
+#   docker compose exec web python -m retainiq.admin create-platform-admin --email you@example.com --name "You"
+#   docker compose exec web python -m retainiq.admin create-clinic --slug myclinic --name "My Clinic" --category dental \
 #       --owner-email owner@example.com --owner-name "Owner Name"
 # Set SEED_DEMO_DATA=1 in .env before the first start to fill the empty database with synthetic demo clinics instead.
 # Data lives in the named volume `pgdata` (docker compose down keeps it; docker compose down -v DELETES it).
@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
   web:
     build: .
-    image: sidequest-agent
+    image: retainiq
     env_file: .env
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://retainiq:${POSTGRES_PASSWORD:-retainiq-dev}@db:5432/retainiq}
@@ -36,9 +36,9 @@ services:
     volumes: ["data:/app/data"]
     restart: unless-stopped
   slack:
-    image: sidequest-agent
+    image: retainiq
     env_file: .env
-    command: ["python", "-m", "sidequest_agent.slack_app"]
+    command: ["python", "-m", "retainiq.slack_app"]
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://retainiq:${POSTGRES_PASSWORD:-retainiq-dev}@db:5432/retainiq}
     depends_on:

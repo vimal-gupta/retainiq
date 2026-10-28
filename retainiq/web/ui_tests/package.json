@@ -1,0 +1,7 @@
+{
+  "name": "retainiq-ui-tests",
+  "private": true,
+  "description": "Browser-level tests for the static UI: the real page and scripts run in jsdom against a real server. Run through pytest (retainiq/tests/test_ui.py) or: npm test (needs the server env, see the pytest fixture).",
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "jsdom": "^26.1.0" }
+}
