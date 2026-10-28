@@ -6,3 +6,5 @@ __pycache__/
 web_audit.jsonl
 
 node_modules/
+retainiq/web/static/
+retainiq/web/ui/dist/

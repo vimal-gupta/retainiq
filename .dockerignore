@@ -9,4 +9,3 @@ __pycache__
 *Zone.Identifier
 retainiq/data/retainiq.db
 **/node_modules
-retainiq/web/ui_tests

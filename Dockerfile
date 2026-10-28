@@ -1,3 +1,11 @@
+# Stage 1: build the React UI (web/ui -> web/static). Nothing from Node ships in the final image except the built files.
+FROM node:22-slim AS ui
+WORKDIR /ui
+COPY retainiq/web/ui/package.json retainiq/web/ui/package-lock.json ./
+RUN npm ci
+COPY retainiq/web/ui/ ./
+RUN npm run build -- --outDir /ui/out --emptyOutDir
+
 FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_HTTP_TIMEOUT=300 UV_HTTP_RETRIES=5 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
@@ -9,6 +17,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
 
 COPY retainiq ./retainiq
+COPY --from=ui /ui/out ./retainiq/web/static
 
 # The database is PostgreSQL (the compose `db` service, or any managed Postgres via DATABASE_URL). Nothing is baked in:
 # the app creates its schema on start, and SEED_DEMO_DATA=1 fills an EMPTY database with synthetic demo clinics.
