@@ -69,9 +69,10 @@ def validate_seed(data: dict) -> None:
 
 # ---- schema ----------------------------------------------------------------------------------------------------------
 def schema_fingerprint() -> str:
+    from retainiq.data.platform_views import PLATFORM_VIEWS
     from retainiq.data.views import VIEWS
     h = hashlib.sha256(SCHEMA_PATH.read_text().encode())
-    for name, spec in VIEWS.items():
+    for name, spec in {**VIEWS, **PLATFORM_VIEWS}.items():
         h.update(name.encode())
         h.update(spec["sql"].encode())
     return h.hexdigest()
@@ -82,6 +83,7 @@ def apply_schema(c, master: dict | None = None) -> None:
     cheap when nothing changed: a fingerprint of the schema and views is stored, and DDL only runs when it differs (the
     view re-creation briefly locks the views, which is not something every start should do). Serialised with an advisory
     lock so several app instances starting together do not race."""
+    from retainiq.data.platform_views import install_platform_views
     from retainiq.data.views import install_views
     want = schema_fingerprint()
     c.execute("SELECT pg_advisory_lock(?)", (7_410_001,))
@@ -94,6 +96,7 @@ def apply_schema(c, master: dict | None = None) -> None:
             return
         c.execute(SCHEMA_PATH.read_text())          # every statement is idempotent
         install_views(c)
+        install_platform_views(c)
         c.execute("INSERT INTO rq_meta (key, value) VALUES ('schema_fingerprint', ?) "
                   "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (want,))
     finally:

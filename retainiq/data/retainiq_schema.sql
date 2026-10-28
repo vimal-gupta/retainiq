@@ -35,6 +35,11 @@ $$ SELECT NULLIF(current_setting('rq.tenant', true), '') $$;
 CREATE OR REPLACE FUNCTION rq_as_of() RETURNS text LANGUAGE sql STABLE AS
 $$ SELECT NULLIF(current_setting('rq.as_of', true), '') $$;
 
+-- The clinic's time zone for "which local day / hour is this visit in". Set per transaction by the gateway from CLINIC_TZ; the default
+-- matches the application's default.
+CREATE OR REPLACE FUNCTION rq_clinic_tz() RETURNS text LANGUAGE sql STABLE AS
+$$ SELECT COALESCE(NULLIF(current_setting('rq.tz', true), ''), 'Asia/Kolkata') $$;
+
 CREATE TABLE IF NOT EXISTS rq_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 CREATE TABLE IF NOT EXISTS organizations (
@@ -278,6 +283,42 @@ CREATE TABLE IF NOT EXISTS visits (
     UNIQUE (organization_id, id)
 );
 
+-- Who sees patients, and when they work. A clinic with no providers keeps working exactly as before (visits.provider_id stays NULL).
+CREATE TABLE IF NOT EXISTS providers (
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    display_name        TEXT NOT NULL CHECK (length(display_name) BETWEEN 2 AND 100),
+    role                TEXT NOT NULL DEFAULT 'dentist' CHECK (length(role) BETWEEN 1 AND 40),
+    active              INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    created_at          TEXT NOT NULL DEFAULT rq_now(),
+    updated_at          TEXT NOT NULL DEFAULT rq_now(),
+    UNIQUE (organization_id, id),
+    UNIQUE (organization_id, display_name)
+);
+
+-- Working blocks in clinic-local time. weekday: 0 = Monday ... 6 = Sunday. A lunch break is simply two blocks.
+CREATE TABLE IF NOT EXISTS provider_hours (
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    provider_id         TEXT NOT NULL,
+    weekday             INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    start_time          TEXT NOT NULL CHECK (start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+    end_time            TEXT NOT NULL CHECK (end_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+    PRIMARY KEY (organization_id, provider_id, weekday, start_time),
+    FOREIGN KEY (organization_id, provider_id) REFERENCES providers(organization_id, id) ON DELETE CASCADE,
+    CHECK (start_time < end_time)
+);
+
+-- Additive: existing visits keep NULLs. duration_minutes NULL means the default slot length (30).
+ALTER TABLE visits ADD COLUMN IF NOT EXISTS provider_id TEXT;
+ALTER TABLE visits ADD COLUMN IF NOT EXISTS duration_minutes INTEGER CHECK (duration_minutes IS NULL OR duration_minutes BETWEEN 5 AND 480);
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'visits_provider_fk') THEN
+        ALTER TABLE visits ADD CONSTRAINT visits_provider_fk FOREIGN KEY (organization_id, provider_id)
+            REFERENCES providers(organization_id, id) ON DELETE RESTRICT;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS visits_provider_idx ON visits (organization_id, provider_id, visit_date);
+
 -- (organization_id, id, channel) lets messages prove they use their
 -- conversation's channel.
 CREATE TABLE IF NOT EXISTS conversations (
@@ -300,6 +341,22 @@ CREATE TABLE IF NOT EXISTS conversations (
     UNIQUE (organization_id, id, channel),
     UNIQUE (organization_id, channel, external_conversation_id)
 );
+
+-- Inbound enquiries from numbers we do not know become leads, and their conversation hangs off the lead until it converts. Additive and
+-- idempotent: existing conversations keep their patient; the rule is "a patient or a lead".
+ALTER TABLE conversations ALTER COLUMN patient_id DROP NOT NULL;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS lead_id TEXT;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS staff_read_at TEXT;       -- when a person last opened the thread; unread = something newer arrived
+CREATE UNIQUE INDEX IF NOT EXISTS leads_org_id_uq ON leads (organization_id, id);
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'conversations_lead_fk') THEN
+        ALTER TABLE conversations ADD CONSTRAINT conversations_lead_fk FOREIGN KEY (organization_id, lead_id)
+            REFERENCES leads(organization_id, id) ON DELETE RESTRICT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'conversations_party_chk') THEN
+        ALTER TABLE conversations ADD CONSTRAINT conversations_party_chk CHECK (patient_id IS NOT NULL OR lead_id IS NOT NULL);
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS campaigns (
     id                  TEXT PRIMARY KEY,
@@ -416,6 +473,21 @@ CREATE TABLE IF NOT EXISTS reviews (
         REFERENCES treatment_episodes(organization_id, id) ON DELETE RESTRICT,
     FOREIGN KEY (organization_id, visit_id)
         REFERENCES visits(organization_id, id) ON DELETE RESTRICT
+);
+
+-- Feedback detail (additive; existing rows keep NULLs). nps_score is the 0-10 "would you recommend" answer; rating stays the 1-5 star
+-- rating. source = where the answer was collected.
+ALTER TABLE reviews ADD COLUMN IF NOT EXISTS nps_score INTEGER CHECK (nps_score IS NULL OR nps_score BETWEEN 0 AND 10);
+ALTER TABLE reviews ADD COLUMN IF NOT EXISTS source TEXT CHECK (source IS NULL OR source IN ('sms', 'whatsapp', 'email', 'in_clinic'));
+CREATE UNIQUE INDEX IF NOT EXISTS reviews_org_id_uq ON reviews (organization_id, id);
+
+-- Short controlled labels for what a patient mentioned (the vocabulary lives in the application: retainiq/transactions/feedback.py).
+CREATE TABLE IF NOT EXISTS review_tags (
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    review_id           TEXT NOT NULL,
+    tag                 TEXT NOT NULL CHECK (length(tag) BETWEEN 1 AND 40),
+    PRIMARY KEY (organization_id, review_id, tag),
+    FOREIGN KEY (organization_id, review_id) REFERENCES reviews(organization_id, id) ON DELETE CASCADE
 );
 
 -- Append-only consent history; patients.communication_consent_* mirrors the latest row.
@@ -584,6 +656,198 @@ CREATE TABLE IF NOT EXISTS agent_platform_audit (
     created_at  DOUBLE PRECISION NOT NULL
 );
 
+-- ---- outreach: approved templates and sequences -------------------------------------------------------------------------------
+-- A clinic's own review link (used by the review-request sequence). Additive; NULL until set.
+ALTER TABLE clinic_settings ADD COLUMN IF NOT EXISTS review_url TEXT CHECK (review_url IS NULL OR (review_url ~ '^https://' AND length(review_url) <= 300));
+
+-- WhatsApp message templates the clinic created and got approved in Meta. RetainIQ only sends them by name; it never writes or submits them.
+-- `variables` is the ordered list of values filled into {{1}}, {{2}}, ... (see retainiq/sequences/params.py for the allowed names).
+CREATE TABLE IF NOT EXISTS message_templates (
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    name                TEXT NOT NULL CHECK (name ~ '^[a-z0-9_]{1,200}$'),
+    language            TEXT NOT NULL DEFAULT 'en' CHECK (language ~ '^[a-z]{2}(_[A-Z]{2})?$'),
+    label               TEXT NOT NULL CHECK (length(label) BETWEEN 2 AND 80),
+    body_preview        TEXT CHECK (body_preview IS NULL OR length(body_preview) <= 1000),
+    variables           TEXT NOT NULL DEFAULT '[]' CHECK (rq_is_json(variables)),
+    active              INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    created_at          TEXT NOT NULL DEFAULT rq_now(),
+    UNIQUE (organization_id, id),
+    UNIQUE (organization_id, name, language)
+);
+
+-- trigger: lapsed = no completed visit for config.months and nothing booked; after_visit = a visit was completed (optionally of certain treatments).
+CREATE TABLE IF NOT EXISTS sequences (
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    name                TEXT NOT NULL CHECK (length(name) BETWEEN 2 AND 80),
+    kind                TEXT NOT NULL CHECK (kind IN ('recall', 'post_care', 'review_request', 'custom')),
+    trigger             TEXT NOT NULL CHECK (trigger IN ('lapsed', 'after_visit')),
+    config_json         TEXT NOT NULL DEFAULT '{}' CHECK (rq_is_json(config_json)),
+    active              INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
+    created_at          TEXT NOT NULL DEFAULT rq_now(),
+    updated_at          TEXT NOT NULL DEFAULT rq_now(),
+    UNIQUE (organization_id, id),
+    UNIQUE (organization_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS sequence_steps (
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    sequence_id         TEXT NOT NULL,
+    position            INTEGER NOT NULL CHECK (position >= 1),
+    delay_days          INTEGER NOT NULL CHECK (delay_days BETWEEN 0 AND 365),       -- days after the patient was enrolled
+    template_id         TEXT NOT NULL,
+    PRIMARY KEY (organization_id, sequence_id, position),
+    FOREIGN KEY (organization_id, sequence_id) REFERENCES sequences(organization_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, template_id) REFERENCES message_templates(organization_id, id) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS sequence_enrolments (
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    sequence_id         TEXT NOT NULL,
+    patient_id          TEXT NOT NULL,
+    source_visit_id     TEXT,                                                        -- the completed visit that triggered it (after_visit)
+    status              TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'stopped')),
+    steps_done          INTEGER NOT NULL DEFAULT 0 CHECK (steps_done >= 0),
+    enrolled_on         TEXT NOT NULL CHECK (enrolled_on ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+    stopped_reason      TEXT CHECK (stopped_reason IS NULL OR length(stopped_reason) <= 60),
+    created_at          TEXT NOT NULL DEFAULT rq_now(),
+    updated_at          TEXT NOT NULL DEFAULT rq_now(),
+    UNIQUE (organization_id, id),
+    FOREIGN KEY (organization_id, sequence_id) REFERENCES sequences(organization_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (organization_id, patient_id) REFERENCES patients(organization_id, id) ON DELETE RESTRICT,
+    CHECK ((status = 'stopped') = (stopped_reason IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sequence_enrolments_one_active ON sequence_enrolments (organization_id, sequence_id, patient_id) WHERE status = 'active';
+CREATE UNIQUE INDEX IF NOT EXISTS sequence_enrolments_one_per_visit ON sequence_enrolments (organization_id, sequence_id, patient_id, source_visit_id) WHERE source_visit_id IS NOT NULL;
+
+-- One row per step that has come due: the staff queue. Nothing is sent until a person sends it.
+CREATE TABLE IF NOT EXISTS sequence_step_runs (
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    enrolment_id        TEXT NOT NULL,
+    step_position       INTEGER NOT NULL CHECK (step_position >= 1),
+    due_on              TEXT NOT NULL CHECK (due_on ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+    status              TEXT NOT NULL DEFAULT 'due' CHECK (status IN ('due', 'sending', 'sent', 'skipped', 'failed')),
+    message_id          TEXT,
+    reason              TEXT CHECK (reason IS NULL OR length(reason) <= 200),
+    decided_by_user_id  TEXT REFERENCES users(id) ON DELETE SET NULL,
+    decided_at          TEXT,
+    created_at          TEXT NOT NULL DEFAULT rq_now(),
+    FOREIGN KEY (organization_id, enrolment_id) REFERENCES sequence_enrolments(organization_id, id) ON DELETE CASCADE,
+    UNIQUE (enrolment_id, step_position)
+);
+CREATE INDEX IF NOT EXISTS sequence_step_runs_due ON sequence_step_runs (organization_id, status, due_on);
+
+-- ---- platform operations: plans, billing ledger, gateway probes, AI usage -------------------------------------------------
+-- Platform-level (not tenant-scoped data): what a clinic pays, how the messaging providers behave, how much AI is used. None of it
+-- holds patient data. The platform admin reads it only through the aggregate platform_*_v1 views, as the NOLOGIN role rq_platform.
+CREATE TABLE IF NOT EXISTS plans (
+    id                  TEXT PRIMARY KEY,
+    name                TEXT NOT NULL,
+    tier                TEXT NOT NULL UNIQUE CHECK (tier IN ('basic', 'pro', 'enterprise')),
+    monthly_price_paise INTEGER NOT NULL CHECK (monthly_price_paise >= 0),
+    message_limit       INTEGER NOT NULL CHECK (message_limit >= 0),      -- outbound messages per calendar month
+    active              INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+);
+INSERT INTO plans (id, name, tier, monthly_price_paise, message_limit) VALUES
+    ('basic', 'Basic', 'basic', 299900, 2000), ('pro', 'Pro', 'pro', 799900, 10000), ('enterprise', 'Enterprise', 'enterprise', 1999900, 50000)
+ON CONFLICT (id) DO NOTHING;
+
+-- One subscription per clinic. trial and cancelled do not count towards MRR; active and past_due do.
+CREATE TABLE IF NOT EXISTS subscriptions (
+    organization_id     TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE RESTRICT,
+    plan_id             TEXT NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+    status              TEXT NOT NULL CHECK (status IN ('trial', 'active', 'past_due', 'cancelled')),
+    started_at          TEXT NOT NULL DEFAULT rq_now(),
+    trial_ends_at       TEXT,
+    cancelled_at        TEXT,
+    updated_at          TEXT NOT NULL DEFAULT rq_now(),
+    CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL))
+);
+
+-- Append-only ledger of subscription changes; MRR movement is read from here (positive = more recurring revenue).
+CREATE TABLE IF NOT EXISTS subscription_events (
+    seq                 BIGINT GENERATED ALWAYS AS IDENTITY,
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    kind                TEXT NOT NULL CHECK (kind IN ('started', 'upgraded', 'downgraded', 'cancelled', 'reactivated')),
+    from_plan_id        TEXT REFERENCES plans(id) ON DELETE RESTRICT,
+    to_plan_id          TEXT REFERENCES plans(id) ON DELETE RESTRICT,
+    mrr_delta_paise     INTEGER NOT NULL,
+    occurred_at         TEXT NOT NULL DEFAULT rq_now(),
+    recorded_by         TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invoices (
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    period              TEXT NOT NULL CHECK (period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+    amount_paise        INTEGER NOT NULL CHECK (amount_paise >= 0),
+    status              TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paid', 'void')),
+    due_on              TEXT NOT NULL CHECK (due_on ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+    created_at          TEXT NOT NULL DEFAULT rq_now(),
+    UNIQUE (organization_id, period),
+    UNIQUE (organization_id, id)
+);
+
+-- Money received (or a failed attempt) against an invoice, recorded by a platform admin. No card or bank details are ever stored;
+-- external_ref is for a bank/UPI reference or, later, a payment provider's id.
+CREATE TABLE IF NOT EXISTS payments (
+    seq                 BIGINT GENERATED ALWAYS AS IDENTITY,
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    invoice_id          TEXT NOT NULL,
+    amount_paise        INTEGER NOT NULL CHECK (amount_paise >= 0),
+    status              TEXT NOT NULL CHECK (status IN ('paid', 'failed', 'pending')),
+    external_ref        TEXT CHECK (external_ref IS NULL OR length(external_ref) <= 80),
+    note                TEXT CHECK (note IS NULL OR length(note) <= 200),
+    next_followup_on    TEXT CHECK (next_followup_on IS NULL OR next_followup_on ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+    recorded_by         TEXT NOT NULL,
+    recorded_at         TEXT NOT NULL DEFAULT rq_now(),
+    FOREIGN KEY (organization_id, invoice_id) REFERENCES invoices(organization_id, id) ON DELETE RESTRICT
+);
+
+-- One row per health check of a messaging provider (written by the messaging gateway).
+CREATE TABLE IF NOT EXISTS gateway_probes (
+    id                  TEXT PRIMARY KEY,
+    provider            TEXT NOT NULL CHECK (provider IN ('whatsapp', 'sms', 'email')),
+    probed_at           TEXT NOT NULL DEFAULT rq_now(),
+    latency_ms          INTEGER NOT NULL CHECK (latency_ms >= 0),
+    ok                  INTEGER NOT NULL CHECK (ok IN (0, 1)),
+    error               TEXT CHECK (error IS NULL OR length(error) <= 200)
+);
+CREATE INDEX IF NOT EXISTS gateway_probes_idx ON gateway_probes (provider, probed_at);
+
+-- One row per LLM-backed request. Counts only: never the prompt, the answer or any patient text.
+CREATE TABLE IF NOT EXISTS llm_usage (
+    id                  TEXT PRIMARY KEY,
+    organization_id     TEXT REFERENCES organizations(id) ON DELETE SET NULL,
+    feature             TEXT NOT NULL CHECK (feature IN ('agent', 'draft', 'import_convert', 'intent_classifier')),
+    total_tokens        INTEGER NOT NULL CHECK (total_tokens >= 0),
+    created_at          TEXT NOT NULL DEFAULT rq_now()
+);
+CREATE INDEX IF NOT EXISTS llm_usage_idx ON llm_usage (created_at);
+
+-- Predicted intent of an inbound message and, once a person reviews it, the corrected one. Accuracy = predictions a person confirmed.
+CREATE TABLE IF NOT EXISTS intent_labels (
+    message_id          TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    predicted           TEXT NOT NULL CHECK (length(predicted) BETWEEN 1 AND 40),
+    corrected           TEXT CHECK (corrected IS NULL OR length(corrected) BETWEEN 1 AND 40),
+    created_at          TEXT NOT NULL DEFAULT rq_now()
+);
+
+-- The role the platform panel reads as: no table privileges at all. platform_views.py grants it SELECT on the aggregate views only.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rq_platform') THEN
+        CREATE ROLE rq_platform NOLOGIN NOINHERIT;
+    END IF;
+END $$;
+DO $$ BEGIN EXECUTE format('GRANT rq_platform TO %I', current_user); END $$;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM rq_platform;
+
 -- A person recorded that they sent a follow-up reminder (idempotent on the client's key).
 CREATE TABLE IF NOT EXISTS agent_reminder_sends (
     id              TEXT PRIMARY KEY,
@@ -611,7 +875,7 @@ DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['organizations', 'users', 'patients', 'leads', 'treatment_episodes', 'visits',
-                             'conversations', 'campaigns', 'reminders', 'channel_accounts'] LOOP
+                             'conversations', 'campaigns', 'reminders', 'channel_accounts', 'providers'] LOOP
         EXECUTE format('CREATE OR REPLACE TRIGGER %I BEFORE UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION rq_touch()',
                        'trg_' || t || '_touch', t);
     END LOOP;
@@ -698,7 +962,8 @@ DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['patients', 'treatment_episodes', 'clinic_treatments', 'visits', 'campaigns', 'messages',
-                             'conversations', 'reviews', 'consent_events'] LOOP
+                             'conversations', 'reviews', 'review_tags', 'providers', 'provider_hours', 'consent_events',
+                             'sequences', 'sequence_enrolments', 'sequence_step_runs'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS rq_reader_tenant ON %I', t);
         EXECUTE format('CREATE POLICY rq_reader_tenant ON %I FOR SELECT TO rq_reader USING (organization_id = rq_tenant())', t);
@@ -710,10 +975,16 @@ GRANT SELECT (id, organization_id, patient_id, treatment_type, clinic_treatment_
               next_follow_up_at) ON treatment_episodes TO rq_reader;
 GRANT SELECT (id, organization_id, name, master_treatment_id) ON clinic_treatments TO rq_reader;
 GRANT SELECT (id, category, name) ON master_treatments TO rq_reader;
-GRANT SELECT (id, organization_id, treatment_episode_id, visit_date, status, revenue_amount_paise) ON visits TO rq_reader;
+GRANT SELECT (id, organization_id, treatment_episode_id, visit_date, status, revenue_amount_paise, provider_id, duration_minutes) ON visits TO rq_reader;
+GRANT SELECT (id, organization_id, display_name, role, active) ON providers TO rq_reader;
+GRANT SELECT (organization_id, provider_id, weekday, start_time, end_time) ON provider_hours TO rq_reader;
 GRANT SELECT (id, organization_id, name, channel, goal, status, sent_at) ON campaigns TO rq_reader;
 GRANT SELECT (id, organization_id, conversation_id, campaign_id, channel, direction, delivery_status, sent_at, read_at, created_at)
     ON messages TO rq_reader;
-GRANT SELECT (id, organization_id, patient_id) ON conversations TO rq_reader;
-GRANT SELECT (id, organization_id, patient_id, treatment_episode_id, rating, status, destination, received_at) ON reviews TO rq_reader;
+GRANT SELECT (id, organization_id, patient_id, channel, status, last_message_at) ON conversations TO rq_reader;
+GRANT SELECT (id, organization_id, patient_id, treatment_episode_id, rating, nps_score, source, status, destination, received_at) ON reviews TO rq_reader;
+GRANT SELECT (organization_id, review_id, tag) ON review_tags TO rq_reader;
+GRANT SELECT (id, organization_id, name, kind, trigger, active) ON sequences TO rq_reader;
+GRANT SELECT (id, organization_id, sequence_id, status, stopped_reason) ON sequence_enrolments TO rq_reader;
+GRANT SELECT (organization_id, enrolment_id, status) ON sequence_step_runs TO rq_reader;
 GRANT SELECT (organization_id, patient_id, status, recorded_at) ON consent_events TO rq_reader;

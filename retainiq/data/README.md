@@ -13,7 +13,7 @@ Synthetic multi-tenant patient-retention data for clinics (tenant key: `organiza
 | Segments (Track B) | Strict-schema segment specs; snapshot membership table |
 | Outcomes | `message_outcomes_v1` view: completed visit within 14d of outbound message = re-engaged |
 | Consent | Append-only `consent_events`; patient row holds current state only |
-| Metrics | `lapse_risk_v1` (days since last completed visit), `value_tier_v1` (revenue); defined once in semantic layer |
+| Metrics | `lapse_risk_v1` (days since last completed visit), `value_tier_v1` (revenue), `retention_monthly_v1` (rolling 12-month retention: of patients seen in the 12 months that ended a year before a month-end, the share seen again in the 12 months before it), `recovered_revenue_v1` (completed-visit revenue credited to the last recall message sent in the 14 days before the visit; recall = goals win_back, follow_up, reactivation); defined once in semantic layer |
 | Schema fixes | See below; child-side FK indexes |
 | Track D traps | Phone normalisation, sentinel keys, duplicate identities (likely relax `UNIQUE (organization_id, phone)`) |
 | Scope cuts | Drop pharmacy tables |

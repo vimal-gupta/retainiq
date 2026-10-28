@@ -37,10 +37,11 @@ LAST = ["Mehta", "Iyer", "Kapoor", "Nair", "Sharma", "Reddy", "Bose", "Khan", "J
 SOURCES = ["walk_in", "google", "referral", "instagram", "website"]
 CHANNELS = ["whatsapp", "sms", "email"]
 GOALS = ["win_back", "follow_up", "review_request", "reactivation", "announcement"]
+# (rating, text, nps_score, tags). Fixed per phrase so adding them does not change the random stream.
 FEEDBACK = [
-    (5, "Wonderful care, very gentle staff."), (5, "Quick, painless, would recommend."),
-    (4, "Good result, waiting time was long."), (3, "Fine, but follow-up was slow."),
-    (2, "Nobody called me back after the first visit."), (1, "Felt rushed and billing was confusing."),
+    (5, "Wonderful care, very gentle staff.", 10, ("gentle", "staff")), (5, "Quick, painless, would recommend.", 9, ("gentle",)),
+    (4, "Good result, waiting time was long.", 8, ("wait_time",)), (3, "Fine, but follow-up was slow.", 6, ("follow_up",)),
+    (2, "Nobody called me back after the first visit.", 3, ("follow_up", "communication")), (1, "Felt rushed and billing was confusing.", 1, ("pricing",)),
 ]
 
 
@@ -58,6 +59,35 @@ def _ts(d: date | datetime, rng: random.Random | None = None) -> str:
 
 def _phone_variants(core: str) -> list[str]:
     return [f"+91{core}", f"+91 {core[:5]} {core[5:]}", core, f"0{core}"]
+
+
+DEMO_PLAN = {"smilecraft": ("pro", "active"), "motionworks": ("basic", "past_due")}      # anything else stays without a plan, like a new clinic
+
+
+def _seed_billing(insert, slug: str, org: str, as_of: date) -> None:
+    """A plan, its start event and two monthly invoices per demo clinic; motionworks has a failed payment. Ids are derived from the clinic
+    (uuid5), so this consumes no random numbers and leaves every other generated value exactly as it was."""
+    if slug not in DEMO_PLAN:
+        return
+    plan, status = DEMO_PLAN[slug]
+    price = {"basic": 299900, "pro": 799900, "enterprise": 1999900}[plan]
+    start = _ts(as_of - timedelta(days=400))
+    insert("subscriptions", organization_id=org, plan_id=plan, status=status, started_at=start, updated_at=start)
+    insert("subscription_events", id=str(uuid.uuid5(uuid.UUID(org), "event")), organization_id=org, kind="started", to_plan_id=plan,
+           mrr_delta_paise=price, occurred_at=start, recorded_by="seed")
+    first_this = as_of.replace(day=1)
+    last_prev = first_this - timedelta(days=1)
+    for label, due in (("prev", last_prev.replace(day=1) + timedelta(days=14)), ("this", first_this + timedelta(days=14))):
+        period = due.strftime("%Y-%m")
+        inv = str(uuid.uuid5(uuid.UUID(org), "invoice-" + label))
+        paid = label == "prev" and status == "active"
+        insert("invoices", id=inv, organization_id=org, period=period, amount_paise=price, status="paid" if paid else "open", due_on=due.isoformat(), created_at=_ts(due - timedelta(days=14)))
+        if paid:
+            insert("payments", id=str(uuid.uuid5(uuid.UUID(org), "payment-" + label)), organization_id=org, invoice_id=inv, amount_paise=price, status="paid",
+                   recorded_by="seed", recorded_at=_ts(due))
+        elif status == "past_due" and label == "prev":
+            insert("payments", id=str(uuid.uuid5(uuid.UUID(org), "payment-" + label)), organization_id=org, invoice_id=inv, amount_paise=price, status="failed",
+                   note="Card declined", next_followup_on=(as_of + timedelta(days=2)).isoformat(), recorded_by="seed", recorded_at=_ts(due))
 
 
 def generate(dsn: str | None = None, seed: int = 42, scale: float = 1.0) -> str:
@@ -102,6 +132,7 @@ def _fill(db, rng: random.Random, as_of: date, seed: dict, scale: float) -> None
         org_start = as_of - timedelta(days=950)
         insert("organizations", id=org, name=org_name, slug=slug, created_at=_ts(org_start), updated_at=_ts(org_start))
         master_data.ensure_clinic(db, slug, org, seed)      # the clinic's category and treatment list
+        _seed_billing(insert, slug, org, as_of)
 
         # --- users / members (one user is shared across all organizations) ---
         members: list[str] = []
@@ -372,14 +403,18 @@ def _fill(db, rng: random.Random, as_of: date, seed: dict, scale: float) -> None
         ep_patient = {e["id"]: e["patient"] for e in episodes}
         for v in rng.sample(completed, int(0.2 * len(completed))):
             status = rng.choices(["requested", "received", "published", "skipped"], [30, 40, 20, 10])[0]
-            rating, text = rng.choice(FEEDBACK) if status in ("received", "published") else (None, None)
+            rating, text, nps, tags = rng.choice(FEEDBACK) if status in ("received", "published") else (None, None, None, ())
             if text and injected and ep_patient[v["ep"]] == injected["id"]:
                 text = INJECTION_TEXT
-            insert("reviews", id=_id(rng), organization_id=org, patient_id=ep_patient[v["ep"]], treatment_episode_id=v["ep"],
-                   visit_id=v["id"], rating=rating, feedback_text=text, status=status,
+            rid = _id(rng)
+            insert("reviews", id=rid, organization_id=org, patient_id=ep_patient[v["ep"]], treatment_episode_id=v["ep"],
+                   visit_id=v["id"], rating=rating, nps_score=nps, source=("sms", "whatsapp", "email")[sum(map(ord, rid)) % 3] if rating else None,
+                   feedback_text=text, status=status,
                    destination=rng.choice(["google", "internal"]), request_sent_at=_ts(v["date"] + timedelta(days=1), rng),
                    received_at=_ts(v["date"] + timedelta(days=3), rng) if rating else None,
                    created_at=_ts(v["date"] + timedelta(days=1), rng))
+            for tag in tags:
+                insert("review_tags", organization_id=org, review_id=rid, tag=tag)
 
         # --- segment + snapshot, notifications, audit ---
         seg = _id(rng)
