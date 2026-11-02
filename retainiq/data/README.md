@@ -57,7 +57,7 @@ Still open:
 
 ## Views (semantic layer)
 
-`views.py` is the single definition of the agent-visible schema: `patients_v1`, `episodes_v1`, `visits_v1`, `patient_health_v1` (`lapse_risk_v1`, `value_tier_v1`), `campaigns_v1`, `campaign_messages_v1`, `message_outcomes_v1` (delivered/read/replied_14d/reengaged_14d/consented_at_send), `reviews_v1`. Thresholds are constants at the top. No phone, email, DOB, notes, message text or review text is exposed. Metrics are recomputed independently in `tests/test_views.py`.
+`views.py` is the single definition of the agent-visible schema: `patients_v1`, `episodes_v1`, `visits_v1`, `patient_health_v1` (`lapse_risk_v1`, `value_tier_v1`), `lead_funnel_v1` (enquiry → converted → completed visits, by source / ad id), `campaigns_v1`, `campaign_messages_v1`, `message_outcomes_v1` (delivered/read/replied_14d/reengaged_14d/consented_at_send), `reviews_v1`. Thresholds are constants at the top. No phone, email, DOB, notes, message text or review text is exposed. Metrics are recomputed independently in `tests/test_views.py`.
 
 ## Next steps
 

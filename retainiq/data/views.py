@@ -120,6 +120,26 @@ VIEWS: dict[str, dict] = {
                 GROUP BY p.id
             )""",
     },
+    "lead_funnel_v1": {
+        "description": ("One row per enquiry (lead), no contact details. source: whatsapp (organic), ad (Click-to-WhatsApp ad; source_ref is the ad id), "
+                        "or what staff recorded. status: new, contacted, follow_up, converted, lost. completed_visits counts the converted patient's "
+                        "completed visits up to the as-of date: 0 = not yet seen, 1 = came once, 2+ = returned."),
+        "columns": {
+            "lead_id": "TEXT", "source": "TEXT", "source_ref": "TEXT", "status": "TEXT", "created_date": "TEXT",
+            "converted_date": "TEXT", "first_visit_date": "TEXT", "completed_visits": "INTEGER",
+        },
+        "sql": """
+            SELECT l.id AS lead_id, l.source, l.source_ref, l.status, left(l.created_at, 10) AS created_date,
+                   left(l.converted_at, 10) AS converted_date, v.first_visit_date, COALESCE(v.n, 0) AS completed_visits
+            FROM leads l
+            LEFT JOIN LATERAL (
+                SELECT min(left(vi.visit_date, 10)) AS first_visit_date, count(*)::integer AS n
+                FROM visits vi
+                JOIN treatment_episodes e ON e.organization_id = vi.organization_id AND e.id = vi.treatment_episode_id
+                WHERE vi.organization_id = l.organization_id AND e.patient_id = l.converted_patient_id
+                  AND vi.status = 'completed' AND left(vi.visit_date, 10) <= rq_as_of()) v ON true
+            WHERE l.organization_id = rq_tenant() AND left(l.created_at, 10) <= rq_as_of()""",
+    },
     "campaigns_v1": {
         "description": "Outreach campaigns.",
         "columns": {

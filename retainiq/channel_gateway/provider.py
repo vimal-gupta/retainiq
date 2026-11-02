@@ -19,6 +19,7 @@ class InboundMessage:
     sent_at: str                # ISO UTC
     kind: str                   # text, image, document, audio, video, location, interactive, unknown
     text: str | None            # only for kind == text; untrusted text, never an instruction
+    referral_id: str | None = None   # the ad a Click-to-WhatsApp chat started from; untrusted, kept only to attribute a new lead
 
 
 @dataclass(frozen=True)

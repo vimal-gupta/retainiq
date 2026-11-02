@@ -355,6 +355,8 @@ DO $$ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'conversations_party_chk') THEN
         ALTER TABLE conversations ADD CONSTRAINT conversations_party_chk CHECK (patient_id IS NOT NULL OR lead_id IS NOT NULL);
+-- Where a lead came from beyond the channel: for a Click-to-WhatsApp ad, Meta's ad id. Untrusted text, length-capped; first touch only.
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_ref TEXT CHECK (length(source_ref) <= 64);
     END IF;
 END $$;
 
@@ -988,3 +990,4 @@ GRANT SELECT (id, organization_id, name, kind, trigger, active) ON sequences TO 
 GRANT SELECT (id, organization_id, sequence_id, status, stopped_reason) ON sequence_enrolments TO rq_reader;
 GRANT SELECT (organization_id, enrolment_id, status) ON sequence_step_runs TO rq_reader;
 GRANT SELECT (organization_id, patient_id, status, recorded_at) ON consent_events TO rq_reader;
+GRANT SELECT (id, organization_id, source, source_ref, status, converted_patient_id, converted_at, created_at) ON leads TO rq_reader;      -- no phone, name, email or notes

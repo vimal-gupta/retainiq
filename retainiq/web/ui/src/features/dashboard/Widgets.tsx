@@ -1,4 +1,4 @@
-import { Activity, CalendarDays, Megaphone, Radio, Repeat, Star } from 'lucide-react'
+import { Activity, CalendarDays, Megaphone, Radio, Repeat, Star, UserPlus } from 'lucide-react'
 import { useApp } from '../../app/AppContext'
 import { useSession } from '../../app/session'
 import { CardHead, KBadge, KBtn, KCard, cx } from '../../components/kit'
@@ -77,6 +77,31 @@ export function SequenceWidget({ seqs }: { seqs: NonNullable<DashboardData['sequ
         })}
       </ul>
       <div className="flex justify-end border-t border-border px-4 py-2.5"><KBtn variant="outline" onClick={() => setTab('outreach')}>Open outreach</KBtn></div>
+    </KCard>
+  )
+}
+
+const SOURCE_LABEL: Record<string, string> = { whatsapp: 'WhatsApp (direct)', ad: 'Ads', google: 'Google', instagram: 'Instagram', referral: 'Referral', walk_in: 'Walk-in', website: 'Website', unknown: 'Unknown' }
+const sourceLabel = (s: string) => SOURCE_LABEL[s] ?? s.replace(/_/g, ' ')
+
+/** Enquiries to patients: how many became patients, came, and came back, and where they heard of the clinic. */
+export function LeadFunnelWidget({ f }: { f: NonNullable<DashboardData['lead_funnel']> }) {
+  const steps: [string, number][] = [['Enquiries', f.leads], ['Became patients', f.converted], ['Came in', f.seen], ['Came back', f.returned]]
+  return (
+    <KCard id="leadcard">
+      <CardHead icon={UserPlus} title="New enquiries" sub="From first message to a returning patient" />
+      <ul className="space-y-2.5 px-4">
+        {steps.map(([label, n]) => (
+          <li key={label}>
+            <div className="flex justify-between text-[13px]"><span>{label}</span><b className="tabular-nums">{fmtN(n)}</b></div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-soft" role="img" aria-label={`${n} of ${f.leads} enquiries`}><div className="h-full rounded-full bg-accent" style={{ width: (f.leads ? Math.round((n / f.leads) * 100) : 0) + '%' }} /></div>
+          </li>
+        ))}
+      </ul>
+      <table className="mt-3 w-full text-[12px] tabular-nums">
+        <thead className="text-left text-muted"><tr><th className="px-4 py-1 font-medium">Source</th><th className="py-1 text-right font-medium">Enquiries</th><th className="py-1 text-right font-medium">Patients</th><th className="px-4 py-1 text-right font-medium">Came back</th></tr></thead>
+        <tbody>{f.by_source.map((r) => <tr key={r.source} className="border-t border-border"><td className="px-4 py-1.5">{sourceLabel(r.source)}</td><td className="py-1.5 text-right">{fmtN(r.leads)}</td><td className="py-1.5 text-right">{fmtN(r.converted)}</td><td className="px-4 py-1.5 text-right">{fmtN(r.returned)}</td></tr>)}</tbody>
+      </table>
     </KCard>
   )
 }

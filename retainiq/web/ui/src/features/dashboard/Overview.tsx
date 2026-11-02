@@ -6,7 +6,7 @@ import { Delta, KBadge, Kpi, Spark } from '../../components/kit'
 import { dowDate, fmtN, monthName, rupees } from '../../lib/format'
 import { MessagingQueue, ago } from './MessagingQueue'
 import type { DashboardData } from './types'
-import { FeedbackWidget, ScheduleWidget, SequenceWidget } from './Widgets'
+import { FeedbackWidget, LeadFunnelWidget, ScheduleWidget, SequenceWidget } from './Widgets'
 
 const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
 const monthLabel = (m: string) => `${monthName(m)} ${m.slice(0, 4)}`
@@ -72,6 +72,7 @@ export function Overview({ d }: { d: DashboardData }) {
         <div className="space-y-4">
           <ScheduleWidget d={d} />
           {can('outreach.view') && !!d.sequences?.length && <SequenceWidget seqs={d.sequences} />}
+          {!!d.lead_funnel?.leads && <LeadFunnelWidget f={d.lead_funnel} />}
           <FeedbackWidget fb={d.feedback} />
         </div>
       </div>

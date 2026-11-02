@@ -195,6 +195,14 @@ def load_dashboard(dsn: str, tenant_id: str, today: date, as_of: str | None = No
             "AND left(r.received_at, 10) <= ? ORDER BY r.received_at DESC LIMIT ?", (tenant_id, as_of_s, FEEDBACK_LIST_LIMIT))]
 
     decided = completed_90 + no_show_90
+
+    # Enquiries to patients, by where they came from (lead_funnel_v1): converted = became a patient, seen = came at least once, returned = came again.
+    by_source = [{"source": src, "leads": n, "converted": conv, "seen": seen, "returned": back} for src, n, conv, seen, back in _q(
+        gw, "SELECT source, COUNT(*), COALESCE(SUM(CASE WHEN status = 'converted' THEN 1 ELSE 0 END), 0), "
+            "COALESCE(SUM(CASE WHEN completed_visits >= 1 THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN completed_visits >= 2 THEN 1 ELSE 0 END), 0) "
+            "FROM lead_funnel_v1 GROUP BY source ORDER BY COUNT(*) DESC, source")]
+    lead_funnel = {"leads": sum(r["leads"] for r in by_source), "converted": sum(r["converted"] for r in by_source),
+                   "seen": sum(r["seen"] for r in by_source), "returned": sum(r["returned"] for r in by_source), "by_source": by_source}
     return {
         "as_of": as_of_s, "today": today.isoformat(),
         "definitions": {"lapse_high_days": LAPSE_HIGH_DAYS, "lapse_medium_days": LAPSE_MEDIUM_DAYS},
@@ -206,6 +214,7 @@ def load_dashboard(dsn: str, tenant_id: str, today: date, as_of: str | None = No
         "retention": {"month": ret[0]["month"] if ret else None, "rate": ret[0]["rate"] if ret else None,
                       "previous_rate": ret[1]["rate"] if len(ret) > 1 else None, "base_patients": ret[0]["base_patients"] if ret else 0},
         "retention_series": ret_series,
+        "lead_funnel": lead_funnel,
         "recovered": {"month": last_full, "paise": rec.get(last_full, (0, 0))[0], "visits": rec.get(last_full, (0, 0))[1],
                       "previous_paise": rec.get(prev_full, (0, 0))[0], "series": [{"month": m, "paise": rec.get(m, (0, 0))[0]} for m in rec_months]},
         "feedback": {"window_days": FEEDBACK_WINDOW_DAYS, "responses": responses,

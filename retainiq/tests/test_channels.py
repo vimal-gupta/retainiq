@@ -415,3 +415,64 @@ def test_unreadable_stored_credentials_are_treated_as_not_connected(world, conne
     assert world.client("staff@smile.test").get("/api/outreach/queue").json()["account_ok"] is False
     world.platform_admin()
     assert world.client("root@platform.test").post("/api/admin/platform/probes/run").json()["checked"] == 0
+
+
+# ---- where a lead came from ----------------------------------------------------------------------------------------------------------------
+def ad_msg(frm, ad_id, mid, referral=None):
+    m = msg(frm, "Hi, saw your ad", mid)
+    m["referral"] = referral if referral is not None else {"source_id": ad_id, "source_type": "ad", "source_url": "https://fb.me/x", "headline": "Smile"}
+    return m
+
+
+def test_a_chat_from_an_ad_records_the_ad_on_the_new_lead_and_keeps_the_first_touch(world, connected):
+    hook(world, [msg("919000000601", "organic hello", "wamid.O1"), ad_msg("919000000602", "120210000000001", "wamid.A1")])
+    assert world.q("SELECT source, source_ref FROM leads WHERE phone='+919000000601'") == [("whatsapp", None)]
+    assert world.q("SELECT source, source_ref FROM leads WHERE phone='+919000000602'") == [("ad", "120210000000001")]
+    hook(world, [ad_msg("919000000602", "120210000000999", "wamid.A2"), ad_msg("919000000601", "120210000000999", "wamid.O2")])
+    assert world.q("SELECT source, source_ref FROM leads WHERE phone IN ('+919000000601','+919000000602') ORDER BY phone") == [("whatsapp", None), ("ad", "120210000000001")]
+
+
+def test_a_malformed_or_oversized_referral_is_ignored_or_capped(world, connected):
+    hook(world, [ad_msg("919000000611", None, "wamid.B1", referral="not-an-object"), ad_msg("919000000612", None, "wamid.B2", referral={"source_type": "ad"}),
+                 ad_msg("919000000613", "9" * 500, "wamid.B3")])
+    assert world.q("SELECT phone, source, source_ref FROM leads WHERE phone LIKE '+9190000006__' AND phone > '+919000000610' ORDER BY phone") == [
+        ("+919000000611", "whatsapp", None), ("+919000000612", "whatsapp", None), ("+919000000613", "ad", "9" * 64)]
+
+
+def test_a_known_patient_writing_from_an_ad_does_not_become_a_lead(world, connected):
+    _, wa, _ = patient_phone(world)
+    before = world.q("SELECT COUNT(*) FROM leads")[0][0]
+    hook(world, [ad_msg(wa, "120210000000003", "wamid.P1")])
+    assert world.q("SELECT COUNT(*) FROM leads")[0][0] == before
+
+
+def test_the_lead_funnel_view_counts_visits_after_conversion_hides_contact_details_and_is_tenant_scoped(world, connected):
+    from retainiq.policy_gateway import PolicyGateway
+    hook(world, [ad_msg("919000000621", "120210000000004", "wamid.F1"), msg("919000000622", "no ad", "wamid.F2")])
+    pid, _, _ = patient_phone(world)
+    with pg.connect(world.db) as c:
+        c.execute("UPDATE leads SET status='converted', converted_patient_id=?, converted_at='2026-09-01T10:00:00Z' WHERE phone='+919000000621'", (pid,))
+    gw = lambda slug: PolicyGateway(world.db, world.orgs[slug], as_of="2099-01-01")
+    rows = gw("smilecraft").execute("SELECT source, source_ref, status, completed_visits FROM lead_funnel_v1 WHERE source IN ('ad','whatsapp') ORDER BY source").rows
+    expected = world.q("SELECT COUNT(*) FROM visits v JOIN treatment_episodes e ON e.organization_id=v.organization_id AND e.id=v.treatment_episode_id "
+                       "WHERE e.patient_id=? AND v.status='completed'", pid)[0][0]
+    assert expected > 0 and ("ad", "120210000000004", "converted", expected) in rows and ("whatsapp", None, "new", 0) in rows
+    assert gw("clearskin").execute("SELECT COUNT(*) FROM lead_funnel_v1 WHERE source_ref = '120210000000004'").rows[0][0] == 0
+    for col in ("phone", "name", "email", "notes"):
+        assert not gw("smilecraft").execute(f"SELECT {col} FROM leads").ok
+
+
+def test_the_dashboard_funnel_totals_match_the_view_by_source_and_stay_in_the_clinic(world, connected):
+    hook(world, [ad_msg("919000000631", "120210000000005", "wamid.D1"), ad_msg("919000000632", "120210000000005", "wamid.D2"), msg("919000000633", "hi", "wamid.D3")])
+    pid, _, _ = patient_phone(world)
+    with pg.connect(world.db) as c:
+        c.execute("UPDATE leads SET status='converted', converted_patient_id=?, converted_at='2026-09-01T10:00:00Z' WHERE phone='+919000000631'", (pid,))
+        c.execute("UPDATE leads SET created_at='2026-08-01T10:00:00Z'")        # the dashboard counts enquiries up to its pinned today
+    f = world.client("staff@smile.test").get("/api/dashboard").json()["lead_funnel"]
+    by = {r["source"]: r for r in f["by_source"]}
+    assert by["ad"]["leads"] == 2 and by["ad"]["converted"] == 1 and by["whatsapp"]["leads"] >= 1
+    assert f["leads"] == sum(r["leads"] for r in f["by_source"]) and f["converted"] >= f["seen"] >= f["returned"]
+    mine = world.q("SELECT COUNT(*) FROM leads WHERE organization_id=?", world.orgs["smilecraft"])[0][0]
+    assert f["leads"] == mine
+    other = world.client("owner@skin.test").get("/api/dashboard").json()["lead_funnel"]
+    assert "ad" not in {r["source"] for r in other["by_source"]} and other["leads"] == world.q("SELECT COUNT(*) FROM leads WHERE organization_id=?", world.orgs["clearskin"])[0][0]

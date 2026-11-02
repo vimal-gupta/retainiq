@@ -293,7 +293,8 @@ class ChannelService:
                 else:
                     lead_id = str(uuid.uuid4())      # a new enquiry: never lost, and never treated as a patient or as having consented
                     name = " ".join((m.sender_name or "").split())[:100] or None
-                    c.execute("INSERT INTO leads (id, organization_id, phone, name, source) VALUES (?, ?, ?, ?, 'whatsapp')", (lead_id, org, phone, name))
+                    c.execute("INSERT INTO leads (id, organization_id, phone, name, source, source_ref) VALUES (?, ?, ?, ?, ?, ?)",
+                              (lead_id, org, phone, name, "ad" if m.referral_id else "whatsapp", m.referral_id))
             conv_id = str(uuid.uuid4())
             c.execute("INSERT INTO conversations (id, organization_id, patient_id, lead_id, channel, external_conversation_id, status, last_message_at) "
                       "VALUES (?, ?, ?, ?, 'whatsapp', ?, 'open', ?)", (conv_id, org, patient[0] if patient else None, lead_id, m.sender, m.sent_at))

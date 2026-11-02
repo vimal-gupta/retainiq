@@ -71,7 +71,9 @@ class WhatsAppCloud:
                         continue
                     kind = m.get("type") if m.get("type") in KINDS else "unknown"
                     body = (m.get("text") or {}).get("body") if kind == "text" else None
-                    out.inbound.append(InboundMessage(number, str(m["from"]), names.get(str(m["from"])), str(m["id"]), _iso(m.get("timestamp")), kind, body))
+                    ref = (m.get("referral") or {}).get("source_id") if isinstance(m.get("referral"), dict) else None
+                    out.inbound.append(InboundMessage(number, str(m["from"]), names.get(str(m["from"])), str(m["id"]), _iso(m.get("timestamp")), kind, body,
+                                                      str(ref)[:64] if ref else None))
                 for st in value.get("statuses") or []:
                     if not isinstance(st, dict) or not st.get("id") or st.get("status") not in ("sent", "delivered", "read", "failed"):
                         continue

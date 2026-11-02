@@ -22,10 +22,12 @@ export type SlotStatus = 'booked' | 'partial' | 'cancelled' | 'open'
 export interface ScheduleProvider { provider_id: string; name: string; available_minutes: number; booked_minutes: number; fill_rate: number | null; slots: { hour: number; status: SlotStatus }[] }
 export interface Schedule { providers: ScheduleProvider[]; fill_rate: number | null; first_hour: number | null; last_hour: number | null }
 export interface TodayAppointments { total: number; scheduled: number; completed: number; cancelled: number; no_show: number }
+export interface LeadSource { source: string; leads: number; converted: number; seen: number; returned: number }
+export interface LeadFunnel { leads: number; converted: number; seen: number; returned: number; by_source: LeadSource[] }
 export interface SequenceSummary { sequence_id: string; name: string; kind: string; active: boolean; active_enrolments?: number; steps_sent?: number; steps_due?: number; completed_enrolments?: number; stopped_enrolments?: number; completion_rate?: number | null }
 export interface DashboardData {
   as_of: string; today: string; kpis: Kpis; definitions: { lapse_high_days: number }
-  retention: Retention; recovered: Recovered; feedback: Feedback; schedule: Schedule; today_appointments: TodayAppointments; waiting_replies?: number; waiting?: Waiting; retention_series: { month: string; rate: number | null }[]; sequences?: SequenceSummary[]
+  retention: Retention; recovered: Recovered; feedback: Feedback; schedule: Schedule; today_appointments: TodayAppointments; waiting_replies?: number; waiting?: Waiting; retention_series: { month: string; rate: number | null }[]; lead_funnel?: LeadFunnel; sequences?: SequenceSummary[]
   monthly: MonthRow[]; lapse_by_value: LapseRow[]; attention: AttentionRow[]; upcoming: UpcomingRow[]; overdue: OverdueRow[]
   followups: { window_days: number; total: number; items: FollowupItem[] }
   awaiting_outcome: { total: number; items: AwaitingItem[] }
