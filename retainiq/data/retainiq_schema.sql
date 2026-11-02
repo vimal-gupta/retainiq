@@ -347,7 +347,16 @@ CREATE TABLE IF NOT EXISTS conversations (
 ALTER TABLE conversations ALTER COLUMN patient_id DROP NOT NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS lead_id TEXT;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS staff_read_at TEXT;       -- when a person last opened the thread; unread = something newer arrived
+-- Who is answering. Existing threads stay with people; the assistant only takes a thread when the clinic has turned it on (clinic_agent_settings)
+-- and a new conversation starts, or a person hands the thread back. handoff_* is set only when the assistant gave a thread up and a person
+-- has not yet answered: it keeps the thread in the 'needs a person' queue even though the last message is ours.
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handler TEXT NOT NULL DEFAULT 'human' CHECK (handler IN ('agent', 'human'));
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_reason TEXT
+    CHECK (handoff_reason IN ('opt_out', 'wants_human', 'clinical', 'complaint', 'unsupported', 'turn_limit', 'unavailable', 'error'));
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS handoff_at TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS leads_org_id_uq ON leads (organization_id, id);
+-- Where a lead came from beyond the channel: for a Click-to-WhatsApp ad, Meta's ad id. Untrusted text, length-capped; first touch only.
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_ref TEXT CHECK (length(source_ref) <= 64);
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'conversations_lead_fk') THEN
         ALTER TABLE conversations ADD CONSTRAINT conversations_lead_fk FOREIGN KEY (organization_id, lead_id)
@@ -355,8 +364,6 @@ DO $$ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'conversations_party_chk') THEN
         ALTER TABLE conversations ADD CONSTRAINT conversations_party_chk CHECK (patient_id IS NOT NULL OR lead_id IS NOT NULL);
--- Where a lead came from beyond the channel: for a Click-to-WhatsApp ad, Meta's ad id. Untrusted text, length-capped; first touch only.
-ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_ref TEXT CHECK (length(source_ref) <= 64);
     END IF;
 END $$;
 
@@ -408,6 +415,8 @@ CREATE TABLE IF NOT EXISTS messages (
     UNIQUE (organization_id, channel, provider_message_id),
     CHECK (campaign_id IS NULL OR direction = 'outbound')
 );
+
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS sent_by TEXT CHECK (sent_by IN ('staff', 'agent'));      -- outbound only; NULL on older rows and on sequence sends
 
 CREATE TABLE IF NOT EXISTS reminders (
     id                  TEXT PRIMARY KEY,
@@ -547,6 +556,37 @@ CREATE TABLE IF NOT EXISTS channel_accounts (
     updated_at          TEXT NOT NULL DEFAULT rq_now(),
     UNIQUE (organization_id, channel, provider_account_id)
 );
+
+-- The WhatsApp assistant, per clinic. Off by default. The text fields are what the assistant may tell a patient: written by clinic admins, never by
+-- the model or by patients. A missing fact means the assistant hands that question to a person instead of answering.
+CREATE TABLE IF NOT EXISTS clinic_agent_settings (
+    organization_id     TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE RESTRICT,
+    enabled             BOOLEAN NOT NULL DEFAULT FALSE,
+    hours_text          TEXT CHECK (length(hours_text) <= 200),
+    address_text        TEXT CHECK (length(address_text) <= 300),
+    maps_url            TEXT CHECK (length(maps_url) <= 300 AND maps_url ~ '^https://'),
+    booking_url         TEXT CHECK (length(booking_url) <= 300 AND booking_url ~ '^https://'),
+    updated_at          TEXT NOT NULL DEFAULT rq_now()
+);
+
+-- What the assistant may say about a treatment: one clinic-written answer per treatment and topic. The topics are a closed list; the model picks a
+-- (treatment, topic) pair and code returns this text unchanged, so no medical statement ever comes from the model.
+CREATE TABLE IF NOT EXISTS treatment_faq (
+    organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    clinic_treatment_id INTEGER NOT NULL REFERENCES clinic_treatments(id) ON DELETE CASCADE,
+    topic               TEXT NOT NULL CHECK (topic IN ('about', 'price', 'duration', 'sessions', 'comfort', 'downtime', 'preparation', 'aftercare')),
+    answer_text         TEXT NOT NULL CHECK (length(answer_text) BETWEEN 1 AND 400),
+    updated_at          TEXT NOT NULL DEFAULT rq_now(),
+    PRIMARY KEY (clinic_treatment_id, topic)
+);
+CREATE OR REPLACE FUNCTION rq_faq_same_org() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM clinic_treatments WHERE id = NEW.clinic_treatment_id AND organization_id = NEW.organization_id) THEN
+        RAISE EXCEPTION 'treatment belongs to another organization' USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER trg_treatment_faq_same_org BEFORE INSERT OR UPDATE ON treatment_faq FOR EACH ROW EXECUTE FUNCTION rq_faq_same_org();
 
 -- Webhooks arrive before the tenant is resolved (organization_id nullable), so
 -- de-duplication is global per provider event, not per organization.
@@ -826,10 +866,18 @@ CREATE INDEX IF NOT EXISTS gateway_probes_idx ON gateway_probes (provider, probe
 CREATE TABLE IF NOT EXISTS llm_usage (
     id                  TEXT PRIMARY KEY,
     organization_id     TEXT REFERENCES organizations(id) ON DELETE SET NULL,
-    feature             TEXT NOT NULL CHECK (feature IN ('agent', 'draft', 'import_convert', 'intent_classifier')),
+    feature             TEXT NOT NULL CHECK (feature IN ('agent', 'draft', 'import_convert', 'intent_classifier', 'whatsapp_agent')),
     total_tokens        INTEGER NOT NULL CHECK (total_tokens >= 0),
     created_at          TEXT NOT NULL DEFAULT rq_now()
 );
+-- Widens the list on databases created before 'whatsapp_agent' existed (the insert was refused, and usage logging swallows errors). No rows change.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'llm_usage'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%whatsapp_agent%') THEN
+        ALTER TABLE llm_usage DROP CONSTRAINT IF EXISTS llm_usage_feature_check;
+        ALTER TABLE llm_usage ADD CONSTRAINT llm_usage_feature_check
+            CHECK (feature IN ('agent', 'draft', 'import_convert', 'intent_classifier', 'whatsapp_agent'));
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS llm_usage_idx ON llm_usage (created_at);
 
 -- Predicted intent of an inbound message and, once a person reviews it, the corrected one. Accuracy = predictions a person confirmed.
@@ -981,6 +1029,7 @@ GRANT SELECT (id, organization_id, treatment_episode_id, visit_date, status, rev
 GRANT SELECT (id, organization_id, display_name, role, active) ON providers TO rq_reader;
 GRANT SELECT (organization_id, provider_id, weekday, start_time, end_time) ON provider_hours TO rq_reader;
 GRANT SELECT (id, organization_id, name, channel, goal, status, sent_at) ON campaigns TO rq_reader;
+GRANT SELECT (id, organization_id, source, source_ref, status, converted_patient_id, converted_at, created_at) ON leads TO rq_reader;      -- no phone, name, email or notes
 GRANT SELECT (id, organization_id, conversation_id, campaign_id, channel, direction, delivery_status, sent_at, read_at, created_at)
     ON messages TO rq_reader;
 GRANT SELECT (id, organization_id, patient_id, channel, status, last_message_at) ON conversations TO rq_reader;
@@ -990,4 +1039,3 @@ GRANT SELECT (id, organization_id, name, kind, trigger, active) ON sequences TO 
 GRANT SELECT (id, organization_id, sequence_id, status, stopped_reason) ON sequence_enrolments TO rq_reader;
 GRANT SELECT (organization_id, enrolment_id, status) ON sequence_step_runs TO rq_reader;
 GRANT SELECT (organization_id, patient_id, status, recorded_at) ON consent_events TO rq_reader;
-GRANT SELECT (id, organization_id, source, source_ref, status, converted_patient_id, converted_at, created_at) ON leads TO rq_reader;      -- no phone, name, email or notes

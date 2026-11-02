@@ -11,8 +11,9 @@ Env: DATABASE_URL (PostgreSQL), SEED_DEMO_DATA=1 (fill an EMPTY database with sy
 import hmac
 import os
 from pathlib import Path
+from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -88,6 +89,28 @@ class ReplyRequest(BaseModel):
 
 class ClosedRequest(BaseModel):
     closed: bool
+
+
+class HandlerRequest(BaseModel):
+    handler: Literal["agent", "human"]
+
+
+class IntentRequest(BaseModel):
+    intent: str = Field(max_length=40)
+
+
+class FaqRequest(BaseModel):
+    treatment_id: int
+    topic: str = Field(max_length=20)
+    answer: str = Field(max_length=400)
+
+
+class AgentSettingsRequest(BaseModel):
+    enabled: bool
+    hours_text: str | None = Field(default=None, max_length=200)
+    address_text: str | None = Field(default=None, max_length=300)
+    maps_url: str | None = Field(default=None, max_length=300)
+    booking_url: str | None = Field(default=None, max_length=300)
 
 
 class WhatsAppConnectRequest(BaseModel):
@@ -505,13 +528,13 @@ def create_app(service: ChatService | None = None) -> FastAPI:
         return Response(challenge, media_type="text/plain")
 
     @app.post("/api/webhooks/whatsapp")
-    async def whatsapp_webhook(request: Request):
+    async def whatsapp_webhook(request: Request, background: BackgroundTasks):
         if not svc().webhook_limiter.allow(client_ip(request)):
             raise HTTPException(429, "Too many requests.")
         body = await request.body()
         if len(body) > 1_000_000:
             raise HTTPException(413, "Too large.")
-        return run(lambda: svc().channels.handle_webhook("whatsapp", body, request.headers.get("x-hub-signature-256")))
+        return run(lambda: svc().channels.handle_webhook("whatsapp", body, request.headers.get("x-hub-signature-256"), background.add_task))
 
     def inbox_limit(p: Principal):
         if not svc().inbox_limiter.allow(p.actor):
@@ -541,6 +564,38 @@ def create_app(service: ChatService | None = None) -> FastAPI:
     @app.post("/api/conversations/{conversation_id}/closed")
     def conversation_closed(conversation_id: str, req: ClosedRequest, p: Principal = Depends(need("messages.reply"))):
         return run(lambda: svc().channels.set_closed(p.slug, conversation_id, req.closed, p.actor))
+
+    @app.post("/api/conversations/{conversation_id}/handler")
+    def conversation_handler(conversation_id: str, req: HandlerRequest, p: Principal = Depends(need("messages.reply"))):
+        return run(lambda: svc().channels.set_handler(p.slug, conversation_id, req.handler, p.actor))
+
+    @app.get("/api/channels/agent")
+    def agent_settings(p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: svc().channels.agent_settings(p.slug))
+
+    @app.put("/api/channels/agent")
+    def agent_settings_put(req: AgentSettingsRequest, p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: svc().channels.set_agent_settings(p.slug, p.actor, **req.model_dump()))
+
+    @app.get("/api/channels/agent/insights")
+    def agent_insights(p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: svc().channels.agent_insights(p.slug))
+
+    @app.post("/api/conversations/{conversation_id}/messages/{message_id}/intent")
+    def message_intent(conversation_id: str, message_id: str, req: IntentRequest, p: Principal = Depends(need("messages.reply"))):
+        return run(lambda: svc().channels.review_intent(p.slug, conversation_id, message_id, req.intent, p.actor))
+
+    @app.get("/api/channels/agent/faq")
+    def agent_faq(p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: svc().channels.faq_list(p.slug))
+
+    @app.put("/api/channels/agent/faq")
+    def agent_faq_put(req: FaqRequest, p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: svc().channels.faq_set(p.slug, p.actor, req.treatment_id, req.topic, req.answer))
+
+    @app.delete("/api/channels/agent/faq/{treatment_id}/{topic}")
+    def agent_faq_delete(treatment_id: int, topic: str, p: Principal = Depends(need("channels.manage"))):
+        return run(lambda: svc().channels.faq_delete(p.slug, p.actor, treatment_id, topic))
 
     @app.get("/api/channels")
     def channels(p: Principal = Depends(need("channels.manage"))):

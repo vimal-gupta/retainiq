@@ -84,7 +84,7 @@ def msg(frm, text, mid=None, ts=None, kind="text"):
 
 
 def patient_phone(world, slug="smilecraft", consent=None):
-    rows = world.q("SELECT id, phone, name FROM patients WHERE organization_id=? AND phone LIKE '+91%' " + ("AND communication_consent_status=? " if consent else "") + "ORDER BY id LIMIT 1",
+    rows = world.q("SELECT id, phone, name FROM patients WHERE organization_id=? AND phone ~ '^\\+91[0-9]{10}$' " + ("AND communication_consent_status=? " if consent else "") + "ORDER BY id LIMIT 1",
                    *([world.orgs[slug], consent] if consent else [world.orgs[slug]]))
     pid, phone, name = rows[0]
     return pid, phone.lstrip("+"), name

@@ -31,6 +31,7 @@ from retainiq.auth.users import UserService
 from retainiq.imports import convert
 from retainiq.imports.service import ImportService
 from retainiq.channel_gateway.crypto import SecretBox
+from retainiq.channel_gateway.agent import Concierge
 from retainiq.channel_gateway.service import ChannelService
 from retainiq.channel_gateway.whatsapp import WhatsAppCloud
 from retainiq.ratelimit import SlidingWindowLimiter  # noqa: F401  (re-exported)
@@ -113,7 +114,8 @@ class ChatService:
         # Messaging channels. Defaults read the environment (WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, CHANNEL_SECRET_KEY); with no secrets
         # configured every webhook is refused and no credential can be stored. Tests pass fakes.
         self.channels = ChannelService(dsn, tenants, channel_providers if channel_providers is not None else {"whatsapp": WhatsAppCloud()},
-                                       channel_secrets if channel_secrets is not None else SecretBox.from_env())
+                                       channel_secrets if channel_secrets is not None else SecretBox.from_env(),
+                                       concierge=Concierge(llm), llm_allowed=self._budget_left, llm_used=self._count_llm_tokens)
         self.outreach = OutreachService(dsn, tenants, self.channels, lambda: self.today())
         self.outreach_limiter = SlidingWindowLimiter(120, 60.0)
         self.webhook_limiter = SlidingWindowLimiter(600, 60.0)
@@ -177,6 +179,12 @@ class ChatService:
                 c.close()
         except Exception:
             pass
+
+    def _count_llm_tokens(self, slug: str, tokens: int) -> None:
+        """The WhatsApp assistant's model calls draw on the same daily budget as the rest."""
+        with self._lock:
+            self._tokens_today += tokens
+        self._record_llm_usage(slug, "whatsapp_agent", tokens)
 
     def ask(self, access_code: str, question: str) -> ChatOutcome:
         return self.ask_for_clinic(self.resolve_code(access_code), question)

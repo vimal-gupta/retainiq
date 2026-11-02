@@ -52,7 +52,7 @@ Tests create and drop their own databases, so they are safe next to the live one
 
 1. **Tenant isolation is enforced in the database.** Tenant key is `organization_id`; Postgres RLS on `rq.tenant`. Agent SQL runs as
    NOLOGIN role `rq_reader` (column grants + RLS, `security_invoker` views). Application code is not the only line of defence.
-2. **The LLM never writes.** (Messages to patients are sent only when a person presses Send in the inbox; nothing sends automatically.) The agent has one read-only SQL tool behind the policy gateway. Writes go through `transactions/` and
+2. **The LLM never writes.** Messages to patients are sent when a person presses Send, with one narrow exception: the opt-in WhatsApp assistant (`channel_gateway/agent.py`, off per clinic by default) may send *fixed templates* (hours, location, booking link, thanks, a holding message) filled from clinic-written facts. The model only picks an intent from a closed list; it never supplies words. Clinical, complaint, opt-out, media and unclear messages hand off to a person, a staff reply mutes it, and it is capped per thread and clinic. Nothing else sends automatically. The agent has one read-only SQL tool behind the policy gateway. Writes go through `transactions/` and
    deterministic workflows (import preview → commit → undo; reminders). Drafting produces proposals that a human approves.
 3. **Untrusted text stays untrusted.** Patient notes, reviews and uploaded files are data, never instructions. Consent is never
    inferred from text; it is an append-only `consent_events` record.
