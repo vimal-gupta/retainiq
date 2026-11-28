@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, commit, ApiError } from '../../api/client'
 import { useApp } from '../../app/AppContext'
 import { useToast } from '../../components/Toast'
-import { Meta, Warn } from '../../components/ui'
+import { Stethoscope } from 'lucide-react'
+import { KBtn } from '../../components/kit'
+import { Warn } from '../../components/ui'
+import { SettingsCard, SUB } from './SettingsCard'
 import type { TreatmentList } from './types'
 
 const SOURCE: Record<string, string> = { standard: 'standard', default: 'standard', existing: 'in use', custom: 'added by you' }
@@ -29,27 +32,25 @@ export function TreatmentsCard() {
   const add = () => { const n = name.trim(); if (n) void change('treatment_add', n) }
 
   return (
-    <div className="card" id="trcard">
-      <h2 id="sthead">{list ? `${list.label} clinic — treatments` : 'Clinic treatments'}</h2>
-      <Meta>{list ? `Category: ${list.label}. ${list.treatments.filter((t) => t.active).length} active.` : ''}</Meta>
+    <SettingsCard id="trcard" icon={Stethoscope} title="Treatments" sub={list ? `${list.label} clinic · ${list.treatments.filter((t) => t.active).length} active` : undefined}
+      help={<p>Forms offer only the active treatments. Retiring one hides it from new bookings; existing treatments keep it as history.</p>}>
       <div className="rows" id="treatlist">
         {list?.treatments.map((t) => (
           <div className="fu" key={t.id}>
             <div className="who"><span>{t.name}</span>{!t.active && <> <span className="sub2">(retired)</span></>}</div>
             <div className="act">
               <span className="sub2">{SOURCE[t.source ?? ''] ?? t.source}</span>
-              <button type="button" className="ghost" onClick={() => void change(t.active ? 'treatment_retire' : 'treatment_add', t.name)}>{t.active ? 'Retire' : 'Restore'}</button>
+              <KBtn onClick={() => void change(t.active ? 'treatment_retire' : 'treatment_add', t.name)}>{t.active ? 'Retire' : 'Restore'}</KBtn>
             </div>
           </div>
         ))}
       </div>
-      <div className="row">
-        <label>Add a treatment<input id="newtreat" maxLength={60} autoComplete="off" placeholder="e.g. Night guard" value={name}
+      <div className={SUB + ' !flex-row items-end'}>
+        <label className="min-w-0 flex-1">Add a treatment<input id="newtreat" maxLength={60} autoComplete="off" placeholder="e.g. Night guard" value={name}
           onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }} /></label>
-        <span style={{ alignSelf: 'end' }}><button id="addtreat" type="button" onClick={add}>Add</button></span>
+        <button id="addtreat" type="button" onClick={add}>Add</button>
       </div>
       <Warn>{err}</Warn>
-      <Meta>Forms offer only the active treatments below. Retiring one hides it from new bookings; existing treatments keep it as history.</Meta>
-    </div>
+    </SettingsCard>
   )
 }

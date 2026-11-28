@@ -4,7 +4,9 @@ import { api, apiBlob, ApiError } from '../../api/client'
 import { useApp } from '../../app/AppContext'
 import { useConfirm } from '../../components/ConfirmDialog'
 import { useToast } from '../../components/Toast'
+import { Upload } from 'lucide-react'
 import { Badge, Empty, Meta, Warn } from '../../components/ui'
+import { SettingsCard } from './SettingsCard'
 import { rupees } from '../../lib/format'
 import type { ConvertResult, ImportBatch, ImportReport } from './types'
 
@@ -142,9 +144,12 @@ export function ImportCard() {
 
   const n = rep ? num(rep.summary.patients_new) + num(rep.summary.episodes_new) + num(rep.summary.visits_new) : 0
   return (
-    <div className="card" id="importcard">
-      <h2>Import data</h2>
-      <Meta>Bring in patients, their treatments and their visit history from CSV files (any of the three; start with the patients file). Nothing is saved until you have previewed and confirmed, and an import can be undone while nothing has been added to it. Imported patients are never given messaging consent unless the file states it with a date and a source.</Meta>
+    <SettingsCard id="importcard" icon={Upload} title="Import data" sub="Patients, treatments and visits from CSV files"
+      help={<>
+        <p>Use any of the three files; start with the patients file. Nothing is saved until you have previewed and confirmed, and an import can be undone while nothing has been added to it.</p>
+        <p>Imported patients are never given messaging consent unless the file states it with a date and a source.</p>
+        <p>Dates are YYYY-MM-DD or day-first DD/MM/YYYY. Phone numbers are 10-digit Indian mobiles. Each row needs your own id (<code>external_id</code>) so the files can refer to one another and a file can be re-imported safely.</p>
+      </>}>
       <details id="impai">
         <summary>Your records are not in CSV? Convert notes with AI</summary>
         <label>Paste notes, or choose a text file<textarea id="imp-notes" rows={6} maxLength={60000} value={notes} onChange={(e) => setNotes(e.target.value)}
@@ -177,7 +182,7 @@ export function ImportCard() {
       <div className="actions">
         <button id="imp-commit" type="button" hidden={!rep?.can_commit} disabled={committing} onClick={() => void commit()}>{`Import ${n.toLocaleString('en-IN')} record${n === 1 ? '' : 's'}`}</button>
       </div>
-      <h2 style={{ marginTop: 8 }}>Previous imports</h2>
+      <h3 className="border-t border-border pt-3 text-[13px] font-semibold">Previous imports</h3>
       <div id="imphist" className="rows">
         {batches && !batches.length && <Empty>No imports yet.</Empty>}
         {batches?.map((b) => (
@@ -194,7 +199,6 @@ export function ImportCard() {
           </div>
         ))}
       </div>
-      <Meta>Dates are YYYY-MM-DD or day-first DD/MM/YYYY. Phone numbers are 10-digit Indian mobiles. Each row needs your own id (<code>external_id</code>) so the files can refer to one another and a file can be re-imported safely.</Meta>
-    </div>
+    </SettingsCard>
   )
 }

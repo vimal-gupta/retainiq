@@ -3,7 +3,10 @@ import { api, ApiError } from '../../api/client'
 import { useApp } from '../../app/AppContext'
 import { useConfirm } from '../../components/ConfirmDialog'
 import { useToast } from '../../components/Toast'
-import { Meta, Warn } from '../../components/ui'
+import { MessageCircle } from 'lucide-react'
+import { KBadge, KBtn } from '../../components/kit'
+import { Warn } from '../../components/ui'
+import { SettingsCard, SUB } from './SettingsCard'
 
 interface Account { channel: string; display_phone: string | null; phone_number_id: string | null; status: 'pending' | 'active' | 'error' | 'disabled'; updated_at: string }
 interface ChannelInfo { accounts: Account[]; can_store_credentials: boolean }
@@ -37,30 +40,39 @@ export function WhatsAppCard() {
     try { await api('/api/channels/whatsapp/disable', { method: 'POST' }); toast('WhatsApp disconnected.'); await load() } catch (x) { fail(x) }
   }
 
+  const tone = account?.status === 'active' ? 'good' : account?.status === 'error' ? 'bad' : 'warn'
+  const form = (
+    <form onSubmit={connect} className="flex flex-col gap-3" id="waform">
+      <div className="row">
+        <label>Phone number id<input id="wa-pnid" inputMode="numeric" autoComplete="off" value={pnid} onChange={(e) => setPnid(e.target.value)} placeholder="Meta: WhatsApp → API setup" /></label>
+        <label>Business account id<input id="wa-waba" inputMode="numeric" autoComplete="off" value={waba} onChange={(e) => setWaba(e.target.value)} /></label>
+      </div>
+      <div className="row">
+        <label>Number shown to patients (optional)<input id="wa-phone" autoComplete="off" maxLength={30} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" /></label>
+        <label>Access token<input id="wa-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+      </div>
+      <div className="actions"><button id="wa-connect" type="submit" disabled={busy || !pnid || !waba || token.length < 20 || info?.can_store_credentials === false}>Connect and check</button></div>
+    </form>
+  )
+
   return (
-    <div className="card" id="wacard">
-      <h2>WhatsApp</h2>
-      {account ? (
-        <div className="fu">
-          <div className="who"><b>{account.display_phone || account.phone_number_id}</b><div className="sub2">{STATUS_TEXT[account.status]}</div></div>
-          <div className="act"><button type="button" className="ghost" disabled={busy} onClick={() => void recheck()}>Check again</button><button type="button" className="ghost" onClick={() => void disconnect()}>Disconnect</button></div>
+    <SettingsCard id="wacard" icon={MessageCircle} title="WhatsApp" sub={account ? account.display_phone || account.phone_number_id : 'Patients message you here, staff reply from the Inbox'}
+      badge={account ? <KBadge tone={tone}>{STATUS_TEXT[account.status]}</KBadge> : <KBadge>Not connected</KBadge>}
+      help={<>
+        <p>In your Meta app, set the webhook callback to <b className="text-fg">{location.origin}/api/webhooks/whatsapp</b> and subscribe to “messages”.</p>
+        <p>The token is stored encrypted and never shown again. Replies are sent only inside WhatsApp's 24-hour window, and never to a patient who opted out.</p>
+      </>}>
+      {account && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[13px] text-muted">Messages to this number arrive in your Inbox.</span>
+          <div className="flex gap-1.5"><KBtn variant="outline" disabled={busy} onClick={() => void recheck()}>Check again</KBtn><KBtn variant="outline" onClick={() => void disconnect()}>Disconnect</KBtn></div>
         </div>
-      ) : <Meta>Not connected. Patients who message your number will appear in the Inbox, and staff can reply from there.</Meta>}
+      )}
       {info && !info.can_store_credentials && <Warn>This server has no CHANNEL_SECRET_KEY, so a token cannot be stored. Ask whoever runs the server to set it.</Warn>}
-      <form onSubmit={connect} className="sub" id="waform">
-        <b>{account ? 'Replace the connection' : 'Connect your number'}</b>
-        <div className="row">
-          <label>Phone number id<input id="wa-pnid" inputMode="numeric" autoComplete="off" value={pnid} onChange={(e) => setPnid(e.target.value)} placeholder="from Meta: WhatsApp → API setup" /></label>
-          <label>Business account id<input id="wa-waba" inputMode="numeric" autoComplete="off" value={waba} onChange={(e) => setWaba(e.target.value)} /></label>
-        </div>
-        <div className="row">
-          <label>Number shown to patients (optional)<input id="wa-phone" autoComplete="off" maxLength={30} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" /></label>
-          <label>Access token<input id="wa-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
-        </div>
-        <div className="actions"><button id="wa-connect" type="submit" disabled={busy || !pnid || !waba || token.length < 20 || info?.can_store_credentials === false}>Connect and check</button></div>
-      </form>
+      {account ? (
+        <details className={SUB}><summary className="cursor-pointer text-[13px] font-semibold">Replace the connection</summary><div className="mt-3">{form}</div></details>
+      ) : <div className={SUB}><b className="text-[13px]">Connect your number</b>{form}</div>}
       <Warn>{err}</Warn>
-      <Meta>In your Meta app, set the webhook callback to <b>{location.origin}/api/webhooks/whatsapp</b> and subscribe to “messages”. The token is stored encrypted and is never shown again; replies are only sent within WhatsApp's 24-hour window and never to a patient who opted out.</Meta>
-    </div>
+    </SettingsCard>
   )
 }

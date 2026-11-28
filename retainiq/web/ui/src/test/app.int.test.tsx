@@ -44,6 +44,18 @@ describe.skipIf(!process.env.UI_BASE)('the UI against a real server', () => {
     }
   })
 
+  it('settings groups its cards, offers a jump link to each, and long explanations stay closed', async () => {
+    const p = await loggedIn('owner')
+    await p.click('t-settings')
+    await until(() => $('importcard'))
+    const nav = document.querySelector('nav[aria-label="Settings sections"]')!
+    const jumps = [...nav.querySelectorAll('button')].map((b) => b.textContent)
+    expect(jumps).toEqual(['Treatments', 'Providers', 'WhatsApp', 'Assistant', 'Team', 'Import'])
+    expect([...document.querySelectorAll('#sp section[aria-label] > h2')].map((h) => h.textContent)).toEqual(['Clinic', 'Messaging', 'People', 'Data'])
+    expect([...document.querySelectorAll('#sp details')].filter((d) => /How this works/.test(d.querySelector('summary')?.textContent ?? '')).every((d) => !(d as HTMLDetailsElement).open)).toBe(true)
+    await p.close()
+  })
+
   it('a temporary password forces a change before anything else is shown', async () => {
     const p = openApp()
     await until(() => $('lemail'))

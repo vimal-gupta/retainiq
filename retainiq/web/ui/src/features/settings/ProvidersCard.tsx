@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, commit, ApiError } from '../../api/client'
 import { useApp, type Provider, type ProviderHours } from '../../app/AppContext'
 import { useToast } from '../../components/Toast'
-import { Meta, Warn } from '../../components/ui'
+import { UserRound } from 'lucide-react'
+import { KBtn } from '../../components/kit'
+import { Warn } from '../../components/ui'
+import { SettingsCard, SUB } from './SettingsCard'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -48,9 +51,8 @@ export function ProvidersCard() {
   }
 
   return (
-    <div className="card" id="provcard">
-      <h2>Providers</h2>
-      <Meta>The people who see patients. Bookings can name a provider; the dashboard then shows today's schedule and how full it is.</Meta>
+    <SettingsCard id="provcard" icon={UserRound} title="Providers" sub="The people who see patients"
+      help={<><p>Bookings can name a provider; the dashboard then shows today's schedule and how full it is.</p><p>Hours are clinic time. Retiring a provider keeps their past appointments and removes them from new bookings.</p></>}>
       <div className="rows" id="provlist">
         {list?.length === 0 && <div className="empty">No providers yet. Bookings work without them.</div>}
         {list?.map((p) => (
@@ -58,11 +60,13 @@ export function ProvidersCard() {
             <div className="who"><span>{p.display_name}</span>{!p.active && <> <span className="sub2">(retired)</span></>}
               <div className="sub2">{p.role} · {summarizeHours(p.hours)}</div></div>
             <div className="act">
-              <button type="button" className="ghost" onClick={() => void run('provider_active', { provider_id: p.provider_id, active: !p.active })}>{p.active ? 'Retire' : 'Restore'}</button>
+              <KBtn onClick={() => void run('provider_active', { provider_id: p.provider_id, active: !p.active })}>{p.active ? 'Retire' : 'Restore'}</KBtn>
             </div>
           </div>
         ))}
       </div>
+      <div className={SUB}>
+      <b className="text-[13px]">Add a provider</b>
       <div className="row">
         <label>Name<input id="provname" maxLength={100} autoComplete="off" placeholder="e.g. Dr Anita Rao" value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label>Role<input id="provrole" maxLength={40} autoComplete="off" value={role} onChange={(e) => setRole(e.target.value)} /></label>
@@ -77,8 +81,8 @@ export function ProvidersCard() {
         ))}
       </div>
       <div className="actions"><button id="addprov" type="button" onClick={() => void add()}>Add provider</button></div>
+      </div>
       <Warn>{err}</Warn>
-      <Meta>Hours are clinic time. Retiring a provider keeps their past appointments and removes them from new bookings.</Meta>
-    </div>
+    </SettingsCard>
   )
 }
