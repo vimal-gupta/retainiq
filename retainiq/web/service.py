@@ -21,7 +21,7 @@ from retainiq.data import db as pg
 from retainiq.agent.loop import Agent, AgentResult, LLM
 from retainiq.drafting import Drafter, DraftResult, clinic_today
 from retainiq.drafting.patients import find_patients
-from retainiq.web.dashboard import load_dashboard
+from retainiq.web.dashboard import BUSINESS_DASHBOARD_KEYS, load_dashboard
 from retainiq.web.mentions import mentioned_patients
 from retainiq.web.profile import load_open_episodes, load_profile
 from retainiq.policy_gateway import PolicyGateway
@@ -339,8 +339,9 @@ class ChatService:
         self.commands.record_view(slug, patient_id, actor)
         return profile
 
-    def dashboard(self, slug: str) -> dict:
-        """Clinic dashboard (human-facing, no LLM). Tenant comes from the credential, never the request."""
+    def dashboard(self, slug: str, business: bool = True) -> dict:
+        """Clinic dashboard (human-facing, no LLM). Tenant comes from the credential, never the request.
+        Without `business` the revenue and performance figures are removed here, not just hidden by the UI."""
         if slug not in self.tenants:
             raise ServiceError(403, "Unknown clinic.")
         if not self.dashboard_limiter.allow(slug):
@@ -350,6 +351,11 @@ class ChatService:
         d["waiting_replies"] = waiting["count"]                         # open conversations whose last message is from the other side
         d["waiting"] = waiting
         d["sequences"] = [{"sequence_id": q["sequence_id"], "name": q["name"], "kind": q["kind"], "active": q["active"], **q["stats"]} for q in self.outreach.sequences(slug)]
+        d["business"] = business
+        if not business:
+            for key in BUSINESS_DASHBOARD_KEYS:
+                d.pop(key, None)
+            d["kpis"] = {k: d["kpis"][k] for k in ("upcoming_7d", "overdue_followups")}
         return d
 
     def prepare_reminder(self, slug: str, reminder_id: str, actor: str) -> dict:

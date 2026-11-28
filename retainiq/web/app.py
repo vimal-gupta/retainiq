@@ -696,7 +696,7 @@ def create_app(service: ChatService | None = None) -> FastAPI:
 
     @app.get("/api/dashboard")
     def dashboard(p: Principal = Depends(need("dashboard.view"))):
-        return run(lambda: svc().dashboard(p.slug))
+        return run(lambda: svc().dashboard(p.slug, business=p.can("dashboard.business")))
 
     @app.get("/api/patients/{patient_id}/episodes")
     def patient_episodes(patient_id: str, p: Principal = Depends(need("patients.view"))):

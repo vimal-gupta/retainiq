@@ -91,6 +91,22 @@ describe.skipIf(!process.env.UI_BASE)('the UI against a real server', () => {
     await p.close()
   })
 
+  it('staff see today\'s work only; revenue and retention reach the owner and nobody else', async () => {
+    const staff = await loggedIn('staff')
+    await until(() => /Messaging queue/.test(text($('overview'))))
+    expect(text($('dash'))).not.toMatch(/Today's work/)
+    expect(text($('dash'))).not.toMatch(/Monthly retention|Recovered revenue|Revenue per month|Retention analytics|High-value patients/)
+    const d = (await staff.api('/api/dashboard')).json as Record<string, unknown>
+    expect(d.business).toBe(false)
+    expect(['retention', 'recovered', 'monthly', 'lapse_by_value', 'attention', 'feedback', 'lead_funnel'].filter((k) => k in d)).toEqual([])
+    await staff.close()
+    const owner = await loggedIn('owner')
+    await until(() => /Monthly retention/.test(text($('dash'))))
+    expect(text($('dash'))).toMatch(/Recovered revenue/)
+    expect(((await owner.api('/api/dashboard')).json as Record<string, unknown>).business).toBe(true)
+    await owner.close()
+  })
+
   it('text from the database is shown as text, never as HTML', async () => {
     const p = await loggedIn('owner')
     const evil = '<img src=x id="pwned" onerror="window.__pwned=1"><b>Evil</b> Person'

@@ -1,11 +1,11 @@
-import { CalendarDays, DollarSign, Inbox as InboxIcon, Repeat } from 'lucide-react'
+import { CalendarDays, CalendarRange, DollarSign, Inbox as InboxIcon, Megaphone, Repeat } from 'lucide-react'
 import { useEffect } from 'react'
 import { useApp } from '../../app/AppContext'
 import { useSession } from '../../app/session'
 import { Delta, KBadge, Kpi, Spark } from '../../components/kit'
 import { dowDate, fmtN, monthName, rupees } from '../../lib/format'
 import { MessagingQueue, ago } from './MessagingQueue'
-import type { DashboardData } from './types'
+import { hasBusiness, type BusinessData, type DashboardData } from './types'
 import { FeedbackWidget, LeadFunnelWidget, ScheduleWidget, SequenceWidget } from './Widgets'
 
 const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
@@ -23,10 +23,7 @@ export function Overview({ d }: { d: DashboardData }) {
 
   const next = d.upcoming.find((u) => u.date >= d.today)
   const needs = waiting + k.overdue_followups + a.total
-  const ret = d.retention, rec = d.recovered
-  const retSeries = d.retention_series.filter((r) => r.rate != null).map((r) => (r.rate as number) * 100)
-  const retDelta = ret.rate != null && ret.previous_rate != null ? round1((ret.rate - ret.previous_rate) * 100) : null
-  const recDelta = rec.previous_paise ? round1(((rec.paise - rec.previous_paise) / rec.previous_paise) * 100) : null
+  const biz = hasBusiness(d) ? d : null
   const first = (user?.name ?? '').split(' ')[0]
   const bar: [number, string][] = [[t.completed, 'var(--ok)'], [t.scheduled, 'var(--accent)'], [t.cancelled + t.no_show, 'var(--err)']]
 
@@ -56,15 +53,10 @@ export function Overview({ d }: { d: DashboardData }) {
           </div>
         </Kpi>
 
-        <Kpi id="kpi-retention" icon={Repeat} label="Monthly retention" value={ret.rate == null ? '—' : (ret.rate * 100).toFixed(1) + '%'} spark={<Spark data={retSeries} label="Retention, last 12 months" />}
-          foot={ret.month ? `Of ${fmtN(ret.base_patients)} patients seen a year ago, the share seen again (12 months to ${monthLabel(ret.month)})` : 'Not enough visit history yet'}>
-          {retDelta != null && <div className="mt-2 flex items-center gap-1.5"><Delta v={retDelta} suffix=" pts" /><span className="text-xs text-muted">vs. previous month</span></div>}
-        </Kpi>
-
-        <Kpi id="kpi-recovered" icon={DollarSign} label="Recovered revenue" value={rupees(rec.paise)} spark={<Spark data={rec.series.map((p) => p.paise / 100)} label="Recovered revenue, last 6 months" />}
-          foot={`${fmtN(rec.visits)} visit${rec.visits === 1 ? '' : 's'} in ${monthLabel(rec.month)} within 14 days of a recall message`}>
-          {recDelta != null && <div className="mt-2 flex items-center gap-1.5"><Delta v={recDelta} suffix="%" /><span className="text-xs text-muted">vs. previous month</span></div>}
-        </Kpi>
+        {biz ? <BusinessTiles d={biz} /> : <>
+          <Kpi id="kpi-week" icon={CalendarRange} label="Next 7 days" value={fmtN(k.upcoming_7d)} foot="scheduled appointments" />
+          {can('outreach.view') && <Kpi id="kpi-send" icon={Megaphone} label="Messages to send" value={fmtN(seqDue)} foot="from your outreach sequences, waiting for you" />}
+        </>}
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
@@ -72,10 +64,31 @@ export function Overview({ d }: { d: DashboardData }) {
         <div className="space-y-4">
           <ScheduleWidget d={d} />
           {can('outreach.view') && !!d.sequences?.length && <SequenceWidget seqs={d.sequences} />}
-          {!!d.lead_funnel?.leads && <LeadFunnelWidget f={d.lead_funnel} />}
-          <FeedbackWidget fb={d.feedback} />
+          {biz && !!biz.lead_funnel.leads && <LeadFunnelWidget f={biz.lead_funnel} />}
+          {biz && <FeedbackWidget fb={biz.feedback} />}
         </div>
       </div>
     </div>
+  )
+}
+
+/** Retention and recovered revenue: the two headline figures that only the business view carries. */
+function BusinessTiles({ d }: { d: DashboardData & BusinessData }) {
+  const ret = d.retention, rec = d.recovered
+  const retSeries = d.retention_series.filter((r) => r.rate != null).map((r) => (r.rate as number) * 100)
+  const retDelta = ret.rate != null && ret.previous_rate != null ? round1((ret.rate - ret.previous_rate) * 100) : null
+  const recDelta = rec.previous_paise ? round1(((rec.paise - rec.previous_paise) / rec.previous_paise) * 100) : null
+  return (
+    <>
+    <Kpi id="kpi-retention" icon={Repeat} label="Monthly retention" value={ret.rate == null ? '—' : (ret.rate * 100).toFixed(1) + '%'} spark={<Spark data={retSeries} label="Retention, last 12 months" />}
+      foot={ret.month ? `Of ${fmtN(ret.base_patients)} patients seen a year ago, the share seen again (12 months to ${monthLabel(ret.month)})` : 'Not enough visit history yet'}>
+      {retDelta != null && <div className="mt-2 flex items-center gap-1.5"><Delta v={retDelta} suffix=" pts" /><span className="text-xs text-muted">vs. previous month</span></div>}
+    </Kpi>
+
+    <Kpi id="kpi-recovered" icon={DollarSign} label="Recovered revenue" value={rupees(rec.paise)} spark={<Spark data={rec.series.map((p) => p.paise / 100)} label="Recovered revenue, last 6 months" />}
+      foot={`${fmtN(rec.visits)} visit${rec.visits === 1 ? '' : 's'} in ${monthLabel(rec.month)} within 14 days of a recall message`}>
+      {recDelta != null && <div className="mt-2 flex items-center gap-1.5"><Delta v={recDelta} suffix="%" /><span className="text-xs text-muted">vs. previous month</span></div>}
+    </Kpi>
+    </>
   )
 }

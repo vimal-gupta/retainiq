@@ -468,7 +468,8 @@ def test_the_dashboard_funnel_totals_match_the_view_by_source_and_stay_in_the_cl
     with pg.connect(world.db) as c:
         c.execute("UPDATE leads SET status='converted', converted_patient_id=?, converted_at='2026-09-01T10:00:00Z' WHERE phone='+919000000631'", (pid,))
         c.execute("UPDATE leads SET created_at='2026-08-01T10:00:00Z'")        # the dashboard counts enquiries up to its pinned today
-    f = world.client("staff@smile.test").get("/api/dashboard").json()["lead_funnel"]
+    assert "lead_funnel" not in world.client("staff@smile.test").get("/api/dashboard").json()        # a business figure: admin and owner only
+    f = world.client("admin@smile.test").get("/api/dashboard").json()["lead_funnel"]
     by = {r["source"]: r for r in f["by_source"]}
     assert by["ad"]["leads"] == 2 and by["ad"]["converted"] == 1 and by["whatsapp"]["leads"] >= 1
     assert f["leads"] == sum(r["leads"] for r in f["by_source"]) and f["converted"] >= f["seen"] >= f["returned"]

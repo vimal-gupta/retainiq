@@ -9,7 +9,8 @@ DEMO = "demo"            # a shared access code (off by default): clinic-wide ad
 
 # permission -> the lowest role that has it (roles are cumulative)
 MIN_ROLE = {
-    "dashboard.view": "staff",
+    "dashboard.view": "staff",         # the operational dashboard: today's work, schedule, follow-ups, messages
+    "dashboard.business": "admin",     # revenue, retention, lapse by value, feedback scores and the lead funnel
     "patients.view": "staff",
     "treatments.list": "staff",        # the treatment dropdowns
     "entry.create": "staff",           # bookings, leads, registrations, follow-ups, walk-in visits, AI drafts

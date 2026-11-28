@@ -280,9 +280,10 @@ def test_several_clinics_require_a_choice_and_data_follows_it(world):
     assert c.post("/api/auth/switch-clinic", json={"slug": "motionworks"}).status_code == 403          # not a member there
     smile = c.post("/api/auth/switch-clinic", json={"slug": "smilecraft"}).json()
     assert smile["role"] == "admin" and smile["clinic"]["slug"] == "smilecraft"
-    d1 = c.get("/api/dashboard").json()["kpis"]["patients"]
+    work = lambda d: (d["followups"]["total"], d["awaiting_outcome"]["total"], d["kpis"]["upcoming_7d"], d["kpis"]["overdue_followups"], [u["patient_id"] for u in d["upcoming"]])
+    d1 = work(c.get("/api/dashboard").json())              # operational figures: they are what every role receives
     skin = c.post("/api/auth/switch-clinic", json={"slug": "clearskin"}).json()
-    assert skin["role"] == "staff" and c.get("/api/dashboard").json()["kpis"]["patients"] != d1         # the clinic comes from the session
+    assert skin["role"] == "staff" and work(c.get("/api/dashboard").json()) != d1         # the clinic comes from the session
     assert c.get("/api/users").status_code == 403                                                        # staff there, even though admin elsewhere
 
 

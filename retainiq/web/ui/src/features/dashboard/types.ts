@@ -1,7 +1,8 @@
 // Shapes of GET /api/dashboard (the JSON boundary: validated server-side, read-only here).
 export interface Kpis {
-  patients: number; in_treatment: number; high_value_at_risk: number; high_lapse_open: number; upcoming_7d: number
-  overdue_followups: number; no_show_rate_90d: number | null; visits_90d: number
+  upcoming_7d: number; overdue_followups: number
+  // business view only
+  patients?: number; in_treatment?: number; high_value_at_risk?: number; high_lapse_open?: number; no_show_rate_90d?: number | null; visits_90d?: number
 }
 export interface MonthRow { month: string; completed: number; no_show: number; revenue_paise: number }
 export interface LapseRow { tier: 'high' | 'medium' | 'low'; low: number; medium: number; high: number }
@@ -25,10 +26,17 @@ export interface TodayAppointments { total: number; scheduled: number; completed
 export interface LeadSource { source: string; leads: number; converted: number; seen: number; returned: number }
 export interface LeadFunnel { leads: number; converted: number; seen: number; returned: number; by_source: LeadSource[] }
 export interface SequenceSummary { sequence_id: string; name: string; kind: string; active: boolean; active_enrolments?: number; steps_sent?: number; steps_due?: number; completed_enrolments?: number; stopped_enrolments?: number; completion_rate?: number | null }
-export interface DashboardData {
-  as_of: string; today: string; kpis: Kpis; definitions: { lapse_high_days: number }
-  retention: Retention; recovered: Recovered; feedback: Feedback; schedule: Schedule; today_appointments: TodayAppointments; waiting_replies?: number; waiting?: Waiting; retention_series: { month: string; rate: number | null }[]; lead_funnel?: LeadFunnel; sequences?: SequenceSummary[]
-  monthly: MonthRow[]; lapse_by_value: LapseRow[]; attention: AttentionRow[]; upcoming: UpcomingRow[]; overdue: OverdueRow[]
+/** Revenue and performance figures: the server sends them only to roles with dashboard.business. */
+export interface BusinessData {
+  definitions: { lapse_high_days: number }; kpis: Required<Kpis>; retention: Retention; recovered: Recovered; feedback: Feedback; retention_series: { month: string; rate: number | null }[]; lead_funnel: LeadFunnel
+  monthly: MonthRow[]; lapse_by_value: LapseRow[]; attention: AttentionRow[]
+}
+export interface DashboardData extends Partial<Omit<BusinessData, 'kpis'>> {
+  as_of: string; today: string; kpis: Kpis; business: boolean
+  schedule: Schedule; today_appointments: TodayAppointments; waiting_replies?: number; waiting?: Waiting; sequences?: SequenceSummary[]
+  upcoming: UpcomingRow[]; overdue: OverdueRow[]
   followups: { window_days: number; total: number; items: FollowupItem[] }
   awaiting_outcome: { total: number; items: AwaitingItem[] }
 }
+
+export const hasBusiness = (d: DashboardData): d is DashboardData & BusinessData => d.business

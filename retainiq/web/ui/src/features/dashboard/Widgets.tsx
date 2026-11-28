@@ -3,7 +3,7 @@ import { useApp } from '../../app/AppContext'
 import { useSession } from '../../app/session'
 import { CardHead, KBadge, KBtn, KCard, cx } from '../../components/kit'
 import { dowDate, fmtN } from '../../lib/format'
-import type { DashboardData, SlotStatus } from './types'
+import type { DashboardData, Feedback, SlotStatus } from './types'
 
 const hourLabel = (h: number) => `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`
 const SLOT_STYLE: Record<SlotStatus | 'off', string> = {
@@ -111,7 +111,7 @@ const Stars = ({ n }: { n: number }) => (
 )
 const tagLabel = (t: string) => t.charAt(0).toUpperCase() + t.slice(1).replace(/_/g, ' ')
 
-export function FeedbackWidget({ fb }: { fb: DashboardData['feedback'] }) {
+export function FeedbackWidget({ fb }: { fb: Feedback }) {
   const { openProfile } = useApp()
   return (
     <KCard id="feedbackcard">

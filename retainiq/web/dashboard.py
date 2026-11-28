@@ -24,6 +24,8 @@ FEEDBACK_LIST_LIMIT = 5
 FEEDBACK_TEXT_CHARS = 200
 RECOVERED_MONTHS = 6
 AWAITING_LIST_LIMIT = 12
+# Money and performance: only roles with dashboard.business receive these (the service removes them for everyone else).
+BUSINESS_DASHBOARD_KEYS = ("definitions", "retention", "retention_series", "recovered", "feedback", "lead_funnel", "monthly", "lapse_by_value", "attention")
 RISKS = ("low", "medium", "high")
 TIERS = ("high", "medium", "low")
 
