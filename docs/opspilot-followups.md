@@ -1,6 +1,12 @@
 # OpsPilot: "Why aren't follow-ups going out?"
 
-Status: steps 1 (dry run and diagnosis) and 2 (policy and actions) built; the rest is proposal. Date: 2026-12-25.
+Status: steps 1 to 3 built (diagnosis, actions, MCP server and flow); runbooks and evals are not. Date: 2026-12-26.
+
+Run it: `uv run --group opspilot python -m retainiq.opspilot <clinic> --email <admin>` (`--no-model` for no LLM calls).
+
+Not yet as designed below: `search_runbooks` (step 4), and stored incidents with persisted checkpoints (the approval pause lasts
+only as long as the command). The model's tool choices inform its explanation; findings always come from the full diagnosis.
+The command has its own token budget per run, not the web app's daily one.
 
 ## 1. Goal
 
@@ -150,7 +156,7 @@ Findings, policy and isolation are also unit tested with a scripted model.
 1. Dry run and the diagnosis code, tested with no LLM (done)
 2. Policy table and action execution (done; approval is by proposal ID, a hash of the exact action, so a changed
    situation is refused. Persisted incidents and the approval pause come with step 3)
-3. MCP server and the LangGraph flow
+3. MCP server and the LangGraph flow (done)
 4. Runbooks
 5. LangSmith evals
 

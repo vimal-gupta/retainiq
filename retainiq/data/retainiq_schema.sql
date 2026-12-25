@@ -868,16 +868,16 @@ CREATE INDEX IF NOT EXISTS gateway_probes_idx ON gateway_probes (provider, probe
 CREATE TABLE IF NOT EXISTS llm_usage (
     id                  TEXT PRIMARY KEY,
     organization_id     TEXT REFERENCES organizations(id) ON DELETE SET NULL,
-    feature             TEXT NOT NULL CHECK (feature IN ('agent', 'draft', 'import_convert', 'intent_classifier', 'whatsapp_agent')),
+    feature             TEXT NOT NULL CHECK (feature IN ('agent', 'draft', 'import_convert', 'intent_classifier', 'whatsapp_agent', 'opspilot')),
     total_tokens        INTEGER NOT NULL CHECK (total_tokens >= 0),
     created_at          TEXT NOT NULL DEFAULT rq_now()
 );
--- Widens the list on databases created before 'whatsapp_agent' existed (the insert was refused, and usage logging swallows errors). No rows change.
+-- Widens the list on databases created before the newest feature ('opspilot') existed (the insert was refused, and usage logging swallows errors). No rows change.
 DO $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'llm_usage'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%whatsapp_agent%') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'llm_usage'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%opspilot%') THEN
         ALTER TABLE llm_usage DROP CONSTRAINT IF EXISTS llm_usage_feature_check;
         ALTER TABLE llm_usage ADD CONSTRAINT llm_usage_feature_check
-            CHECK (feature IN ('agent', 'draft', 'import_convert', 'intent_classifier', 'whatsapp_agent'));
+            CHECK (feature IN ('agent', 'draft', 'import_convert', 'intent_classifier', 'whatsapp_agent', 'opspilot'));
     END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS llm_usage_idx ON llm_usage (created_at);

@@ -416,6 +416,14 @@ class OutreachService:
         org = self._org(slug)
         self._tx(org, lambda c: self._audit(c, org, actor, action, entity_type, entity_id, meta))
 
+    def record_llm_usage(self, slug: str, feature: str, tokens: int) -> None:
+        """One counts-only row, as the web app writes for its own model calls."""
+        c = self._connect()
+        try:
+            c.execute("INSERT INTO llm_usage (id, organization_id, feature, total_tokens) VALUES (?, ?, ?, ?)", (str(uuid.uuid4()), self._org(slug), feature, int(tokens)))
+        finally:
+            c.close()
+
     def member_role(self, slug: str, actor: str) -> str | None:
         """The role this user holds in the clinic right now, or None."""
         org = self._org(slug)
