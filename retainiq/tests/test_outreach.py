@@ -1,7 +1,7 @@
 """Templates, sequences and the staff queue: who is enrolled and when, what may be sent, and the promises around sending."""
 import json
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -23,6 +23,7 @@ def world(clone_db, org_ids):
     w.user("admin@smile.test", "admin"); w.user("staff@smile.test", "staff"); w.user("owner@skin.test", "owner", slug="clearskin")
     # a clean slate: seeded patients must not join sequences in these tests
     w.q("UPDATE patients SET communication_consent_status = 'unknown' WHERE organization_id = ?", w.orgs["smilecraft"])
+    at(w, TODAY)
     w.admin = w.client("admin@smile.test")
     w.staff = w.client("staff@smile.test")
     assert w.admin.post("/api/channels/whatsapp", json={"phone_number_id": NUMBER, "business_account_id": "200000000001", "access_token": TOKEN}).json()["ok"]
@@ -31,6 +32,7 @@ def world(clone_db, org_ids):
 
 def at(world, d):
     world.svc.today = lambda: d
+    world.svc.outreach._now = lambda: datetime(d.year, d.month, d.day, 6, tzinfo=timezone.utc)     # send times follow the same clock
 
 
 def treatment_id(world):
@@ -200,6 +202,38 @@ def test_after_visit_sequences_enrol_on_a_recent_completed_visit_of_the_chosen_t
     assert queue(world)["items"] == []                                                                       # step 1 is due the day after enrolment
     at(world, date(2026, 10, 27))
     assert [i["patient"]["id"] for i in queue(world)["items"]] == [mine]
+
+
+def test_a_visit_is_not_lost_when_nobody_opens_the_queue_for_a_few_days(world):
+    """Enrolment only happens when the queue is opened, so opening it late must not drop the visits made in between."""
+    sequence(world, template(world), kind="post_care")                                                       # default lookback: 3 days
+    want = patient(world, last_visit=TODAY.isoformat())
+    at(world, TODAY + timedelta(days=4))                                                                     # first opened 4 days after the visit
+    assert [i["patient"]["id"] for i in queue(world)["items"]] == [want]
+
+
+def test_catching_up_stops_at_two_weeks_and_turning_a_sequence_on_does_not_reach_back(world):
+    tid = template(world)
+    sid = sequence(world, tid, kind="post_care")
+    patient(world, last_visit=TODAY.isoformat())
+    at(world, TODAY + timedelta(days=15))
+    assert queue(world)["items"] == []                                                                       # too old for a post-care message
+    world.admin.post(f"/api/outreach/sequences/{sid}/active", json={"active": False})
+    patient(world, "Seen While Off", "+919000011112", last_visit=(TODAY + timedelta(days=16)).isoformat())
+    at(world, TODAY + timedelta(days=21))
+    world.admin.post(f"/api/outreach/sequences/{sid}/active", json={"active": True})
+    assert queue(world)["items"] == []
+
+
+def test_a_full_batch_does_not_move_the_window_past_visits_still_waiting(world, monkeypatch):
+    monkeypatch.setattr("retainiq.sequences.engine.ENROL_BATCH", 1)
+    sequence(world, template(world), kind="post_care")
+    patient(world, "Asha Rao", "+919000011111", last_visit=TODAY.isoformat())
+    patient(world, "Bina Shah", "+919000011112", last_visit=TODAY.isoformat())
+    at(world, TODAY + timedelta(days=3))
+    assert len(queue(world)["items"]) == 1
+    at(world, TODAY + timedelta(days=5))
+    assert len(queue(world)["items"]) == 2
 
 
 def test_review_requests_skip_patients_who_recently_rated_low_and_need_the_link(world):

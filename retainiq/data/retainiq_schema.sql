@@ -732,6 +732,8 @@ CREATE TABLE IF NOT EXISTS sequences (
     UNIQUE (organization_id, id),
     UNIQUE (organization_id, name)
 );
+-- The clinic date enrolment last ran (or the sequence was turned on). After-visit enrolment reaches back from here, so a quiet few days loses nobody.
+ALTER TABLE sequences ADD COLUMN IF NOT EXISTS last_refreshed_on TEXT CHECK (last_refreshed_on ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 
 CREATE TABLE IF NOT EXISTS sequence_steps (
     organization_id     TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,

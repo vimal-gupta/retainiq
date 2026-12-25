@@ -260,7 +260,8 @@ class OutreachService:
         org = self._org(slug)
 
         def work(c):
-            if not c.execute("SELECT 1 FROM sequences WHERE organization_id = ? AND id = ?", (org, sequence_id)).fetchone():
+            row = c.execute("SELECT active FROM sequences WHERE organization_id = ? AND id = ?", (org, sequence_id)).fetchone()
+            if not row:
                 raise ChannelError(404, "Sequence not found.")
             if active:
                 bad = c.execute("SELECT 1 FROM sequence_steps s JOIN message_templates t ON t.organization_id = s.organization_id AND t.id = s.template_id "
@@ -268,6 +269,8 @@ class OutreachService:
                 if bad or not c.execute("SELECT 1 FROM sequence_steps WHERE organization_id = ? AND sequence_id = ?", (org, sequence_id)).fetchone():
                     raise ChannelError(409, "Every step needs an active template before the sequence can run.")
             c.execute("UPDATE sequences SET active = ?, updated_at = rq_now() WHERE organization_id = ? AND id = ?", (int(active), org, sequence_id))
+            if active and not row[0]:       # turned on now: catch up from today, not over the time it was off
+                c.execute("UPDATE sequences SET last_refreshed_on = ? WHERE organization_id = ? AND id = ?", (self.today().isoformat(), org, sequence_id))
             self._audit(c, org, actor, "sequence.active_changed", "sequence", sequence_id, {"active": active})
             return {"active": active}
         return self._tx(org, work)
