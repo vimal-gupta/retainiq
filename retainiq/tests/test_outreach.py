@@ -421,3 +421,18 @@ def test_patient_search_finds_phone_numbers_within_the_clinic_only(world):
     assert [h["patient_id"] for h in hits] == [pid] and "phone" in hits[0]["detail"]
     assert world.staff.get("/api/patients?q=44321").json()[0]["patient_id"] == pid
     assert world.staff.get("/api/patients?q=12").json() == []                                                  # too short to be a number or a name
+
+
+def test_removing_a_step_someone_is_waiting_on_does_not_break_the_queue(world):
+    tid = template(world)
+    steps = [{"delay_days": 0, "template_id": tid}, {"delay_days": 14, "template_id": tid}]
+    sid = sequence(world, tid, steps=steps)
+    pid = patient(world)
+    assert send(world, queue(world)["items"][0]["run_id"]).status_code == 200
+    at(world, TODAY + timedelta(days=14))
+    waiting = queue(world)["items"][0]["run_id"]
+    assert world.admin.post(f"/api/outreach/sequences/{sid}", json={"name": "recall seq", "kind": "recall", "config": {}, "steps": steps[:1]}).status_code == 200
+    assert queue(world)["items"] == []
+    assert world.q("SELECT status, reason FROM sequence_step_runs WHERE id = ?", waiting)[0] == ("skipped", "This step was removed from the sequence.")
+    assert world.q("SELECT status, steps_done FROM sequence_enrolments WHERE patient_id = ?", pid)[0] == ("completed", 1)
+    assert send(world, waiting).status_code in (404, 409)

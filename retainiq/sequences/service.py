@@ -340,6 +340,7 @@ class OutreachService:
                 "SELECT r.id FROM sequence_step_runs r JOIN sequence_enrolments en ON en.organization_id = r.organization_id AND en.id = r.enrolment_id "
                 "JOIN patients p ON p.organization_id = en.organization_id AND p.id = en.patient_id "
                 "JOIN sequences q ON q.organization_id = en.organization_id AND q.id = en.sequence_id "
+                "JOIN sequence_steps s ON s.organization_id = q.organization_id AND s.sequence_id = q.id AND s.position = r.step_position "
                 "WHERE r.organization_id = ? AND q.active = 1 AND r.status IN ('due', 'failed', 'sending') ORDER BY r.due_on, p.name, r.id LIMIT 200", (org,)).fetchall()]
             items = []
             for rid in ids:

@@ -96,6 +96,15 @@ def refresh(c, org: str, today: date) -> dict:
         if n < ENROL_BATCH:       # a full batch may have left visits behind: keep the window where it is until they are all in
             c.execute("UPDATE sequences SET last_refreshed_on = ? WHERE organization_id = ? AND id = ?", (today.isoformat(), org, seq_id))
 
+    # an edit can remove a step someone is waiting on. Only for running sequences, so the enrolment is completed below in the same run:
+    # otherwise re-adding the step later would find its row already used and leave the enrolment stuck.
+    c.execute("UPDATE sequence_step_runs SET status = 'skipped', reason = 'This step was removed from the sequence.' "
+              "WHERE organization_id = ? AND status IN ('due', 'failed') AND id IN ("
+              "SELECT r.id FROM sequence_step_runs r JOIN sequence_enrolments en ON en.organization_id = r.organization_id AND en.id = r.enrolment_id "
+              "JOIN sequences q ON q.organization_id = en.organization_id AND q.id = en.sequence_id "
+              "WHERE r.organization_id = ? AND q.active = 1 AND NOT EXISTS (SELECT 1 FROM sequence_steps s "
+              "WHERE s.organization_id = en.organization_id AND s.sequence_id = en.sequence_id AND s.position = r.step_position))", (org, org))
+
     steps: dict[str, list[tuple[int, int]]] = {}
     for sid, pos, delay in c.execute("SELECT sequence_id, position, delay_days FROM sequence_steps WHERE organization_id = ? ORDER BY sequence_id, position", (org,)).fetchall():
         steps.setdefault(sid, []).append((pos, delay))
