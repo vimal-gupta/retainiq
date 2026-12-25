@@ -9,7 +9,7 @@ patient data, not a learning exercise.
 
 - Implement what is asked; don't turn tasks into teaching exercises. Keep explanations short and about decisions.
 - Prefer small, reviewable changes. No new framework, abstraction or dependency unless it removes real complexity.
-- Match surrounding code: plain SQL, psycopg 3, Pydantic, FastAPI on the backend; React + TypeScript + Tailwind on the frontend. No ORM, no LangChain-style agent frameworks.
+- Match surrounding code: plain SQL, psycopg 3, Pydantic, FastAPI on the backend; React + TypeScript + Tailwind on the frontend. No ORM, no LangChain-style agent frameworks (one scoped exception: OpsPilot, below).
 - Fix root causes. Don't weaken a test, a policy or an RLS rule to make something pass.
 - Ask before: schema changes that rewrite or drop data, anything touching the live compose database, pushing, deploying, or changing the tunnel.
 - Commit only when asked. Small commits with a "why" message.
@@ -63,6 +63,21 @@ Tests create and drop their own databases, so they are safe next to the live one
    (typed `timestamptz` is a deliberate later migration). A `Conn` returns to its pool on `close()`. No SQLite paths.
 8. **Schema** (`data/retainiq_schema.sql`) is idempotent and applied at start; a fingerprint in `rq_meta` skips it when unchanged.
    Schema or view changes need a test, and must stay compatible with existing live data.
+
+## Exception: OpsPilot (`retainiq/opspilot/`)
+
+OpsPilot (design: `docs/opspilot-followups.md`) may use LangChain, LangGraph, an MCP SDK and the LangSmith client, to show agent
+orchestration on real follow-up problems. The exception covers that folder only and relaxes no invariant above. The Ask agent stays a plain loop.
+
+- **Contained:** its frameworks are an optional dependency group, imported only under `retainiq/opspilot/` and its tests. Nothing else imports
+  `retainiq.opspilot`; the app installs, starts and passes its other tests without the group.
+- **Models:** provider SDKs stay in `llm_gateway`. LangChain reaches a model through an adapter over it, so routing, budgets and usage tracking apply.
+  No `langchain-<provider>` packages.
+- **The model investigates and explains only.** Its tools are read-only, take no clinic id and are fixed functions, never model-written SQL.
+  Findings, proposals and execution are plain code; execution needs a person's approval and is not exposed as a tool.
+- **No patient data** in prompts, graph state, checkpoints, traces or runbooks: counts, codes and opaque ids.
+- **LangSmith is a third party.** Tracing is off unless switched on for a run against synthetic clinics, and the code forces it off otherwise
+  (the libraries enable it from environment variables alone). Using it with real clinics needs a new decision.
 
 ## Security and privacy
 
