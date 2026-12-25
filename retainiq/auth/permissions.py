@@ -26,6 +26,7 @@ MIN_ROLE = {
     "outreach.view": "staff",          # the 'to send' queue and the sequence list
     "outreach.send": "staff",          # send, skip or retry a due step (a person always presses Send)
     "outreach.manage": "admin",        # templates, sequences, the review link
+    "opspilot.use": "admin",           # approve an OpsPilot recovery (each action also needs its own permission)
     "providers.list": "staff",         # the provider dropdown on a booking
     "providers.manage": "admin",       # add providers, set their hours, retire them
     "clinic.catalog": "admin",         # the clinic's treatment list
@@ -39,7 +40,7 @@ def role_permissions(role: str) -> frozenset:
     if role == PLATFORM:
         return PLATFORM_PERMISSIONS
     if role == DEMO:
-        return frozenset(p for p in MIN_ROLE if p not in ("users.manage", "import.run"))   # demo codes: no accounts, no bulk import
+        return frozenset(p for p in MIN_ROLE if p not in ("users.manage", "import.run", "opspilot.use"))   # demo codes: no accounts, no bulk import, no approvals
     if role not in ROLES:
         return frozenset()
     rank = ROLES.index(role)

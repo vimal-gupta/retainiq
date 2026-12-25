@@ -359,17 +359,25 @@ class OutreachService:
             c.close()
         return {"items": items, "account_ok": account_ok, "refresh": summary}
 
-    def dry_run(self, slug: str) -> dict:
+    def dry_run(self, slug: str, *, activate: str | None = None) -> dict:
         """What opening the queue would find, changing nothing: the real engine runs under the clinic's lock and is always rolled back,
-        so these rules cannot drift from the queue's. Returns counts, codes and sequence ids only: no patient, phone or message text."""
+        so these rules cannot drift from the queue's. Returns counts, codes and opaque ids only: no patient, phone or message text.
+        `activate` also shows what turning that sequence on would do."""
         org = self._org(slug)
         today = self.today()
         c = self._connect()
         try:
             c.execute("BEGIN")
             db.lock(c, org)
-            sequences = [{"id": i, "kind": k, "trigger": t, "active": bool(a)} for i, k, t, a in
-                         c.execute("SELECT id, kind, trigger, active FROM sequences WHERE organization_id = ? ORDER BY id", (org,)).fetchall()]
+            if activate:
+                c.execute("UPDATE sequences SET active = 1, last_refreshed_on = ? WHERE organization_id = ? AND id = ? AND active = 0", (today.isoformat(), org, activate))
+            # runnable: what set_sequence_active demands, so nobody is asked to approve an activation that would be refused
+            sequences = [{"id": i, "kind": k, "trigger": t, "active": bool(a), "runnable": bool(r)} for i, k, t, a, r in c.execute(
+                "SELECT q.id, q.kind, q.trigger, q.active, "
+                "EXISTS (SELECT 1 FROM sequence_steps s WHERE s.organization_id = q.organization_id AND s.sequence_id = q.id) AND NOT EXISTS ("
+                "SELECT 1 FROM sequence_steps s JOIN message_templates t ON t.organization_id = s.organization_id AND t.id = s.template_id "
+                "WHERE s.organization_id = q.organization_id AND s.sequence_id = q.id AND t.active = 0) "
+                "FROM sequences q WHERE q.organization_id = ? ORDER BY q.id", (org,)).fetchall()]
             waiting = {r[0] for r in c.execute("SELECT id FROM sequence_step_runs WHERE organization_id = ? AND status = 'due'", (org,)).fetchall()}
             missed = engine.missed_visits(c, org, today)
             refresh = engine.refresh(c, org, today)
@@ -381,7 +389,7 @@ class OutreachService:
                     "JOIN sequences q ON q.organization_id = en.organization_id AND q.id = en.sequence_id "
                     "JOIN sequence_steps s ON s.organization_id = q.organization_id AND s.sequence_id = q.id AND s.position = r.step_position "
                     "WHERE r.organization_id = ? AND q.active = 1 AND r.status IN ('due', 'failed', 'sending') ORDER BY r.due_on, r.id", (org,)).fetchall():
-                step = {"sequence_id": sid, "status": status, "waiting": rid in waiting, "interrupted": reason == engine.INTERRUPTED,
+                step = {"run_id": rid, "sequence_id": sid, "status": status, "waiting": rid in waiting, "interrupted": reason == engine.INTERRUPTED,
                         "error_code": None, "retryable": None}
                 step["blockers"] = self._prepare(c, org, self._load_run(c, org, rid), account_ok, today)["codes"]
                 if status == "failed" and not step["interrupted"]:
@@ -401,6 +409,22 @@ class OutreachService:
         finally:
             if c.in_transaction:
                 c.execute("ROLLBACK")
+            c.close()
+
+    def record(self, slug: str, actor: str, action: str, entity_type: str, entity_id: str, meta: dict | None = None) -> None:
+        """An audit row for something done to this clinic's follow-ups from outside this class. No patient data in `meta`."""
+        org = self._org(slug)
+        self._tx(org, lambda c: self._audit(c, org, actor, action, entity_type, entity_id, meta))
+
+    def member_role(self, slug: str, actor: str) -> str | None:
+        """The role this user holds in the clinic right now, or None."""
+        org = self._org(slug)
+        c = self._connect()
+        try:
+            row = c.execute("SELECT m.role FROM organization_members m JOIN users u ON u.id = m.user_id "
+                            "WHERE m.organization_id = ? AND m.user_id = ? AND m.status = 'active' AND u.status = 'active'", (org, self._user(actor))).fetchone()
+            return row[0] if row else None
+        finally:
             c.close()
 
     def _decide(self, c, org: str, run_id: str, status: str, actor: str, reason: str | None, message_id: str | None = None) -> None:

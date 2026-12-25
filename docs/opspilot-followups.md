@@ -1,6 +1,6 @@
 # OpsPilot: "Why aren't follow-ups going out?"
 
-Status: step 1 (dry run and diagnosis) built; the rest is proposal. Date: 2026-12-25.
+Status: steps 1 (dry run and diagnosis) and 2 (policy and actions) built; the rest is proposal. Date: 2026-12-25.
 
 ## 1. Goal
 
@@ -148,7 +148,8 @@ Findings, policy and isolation are also unit tested with a scripted model.
 ## 10. Build order
 
 1. Dry run and the diagnosis code, tested with no LLM (done)
-2. Policy table and action execution
+2. Policy table and action execution (done; approval is by proposal ID, a hash of the exact action, so a changed
+   situation is refused. Persisted incidents and the approval pause come with step 3)
 3. MCP server and the LangGraph flow
 4. Runbooks
 5. LangSmith evals
