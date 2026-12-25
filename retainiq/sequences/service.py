@@ -303,30 +303,35 @@ class OutreachService:
 
     def _prepare(self, c, org: str, run: dict, account_ok: bool, today: date) -> dict:
         """Everything needed to send, or the reasons it cannot be sent now."""
-        blockers = []
+        blockers, codes = [], []
+
+        def block(code: str, message: str) -> None:
+            codes.append(code)
+            blockers.append(message)
+
         if run["consent"] != "granted":
-            blockers.append("The patient has not agreed to be contacted.")
+            block("no_consent", "The patient has not agreed to be contacted.")
         if run["channel"] != "whatsapp":
-            blockers.append("The patient prefers another channel.")
+            block("other_channel", "The patient prefers another channel.")
         digits = "".join(ch for ch in (run["phone"] or "") if ch.isdigit())
         if len(digits) < 10:
-            blockers.append("No usable phone number.")
+            block("no_phone", "No usable phone number.")
         if not account_ok:
-            blockers.append("WhatsApp is not connected for this clinic.")
+            block("no_account", "WhatsApp is not connected for this clinic.")
         if not run["sequence_active"]:
-            blockers.append("This sequence is turned off.")
+            block("sequence_off", "This sequence is turned off.")
         if not run["template_active"]:
-            blockers.append("The template for this step was retired.")
+            block("template_retired", "The template for this step was retired.")
         values = self._values(c, org, run["patient_id"], run["patient"])
         plist, missing = params.fill(run["variables"], values)
         if missing:
-            blockers.append("Missing: " + ", ".join(m.replace("_", " ") for m in missing) + ("." if "review_link" not in missing else ". Add your review link under Templates."))
+            block("missing_value", "Missing: " + ", ".join(m.replace("_", " ") for m in missing) + ("." if "review_link" not in missing else ". Add your review link under Templates."))
         recent = c.execute("SELECT MAX(COALESCE(m.sent_at, m.created_at)) FROM messages m JOIN conversations cv ON cv.organization_id = m.organization_id AND cv.id = m.conversation_id "
                            "WHERE m.organization_id = ? AND cv.patient_id = ? AND m.direction = 'outbound' AND m.campaign_id IS NOT NULL "
                            "AND m.delivery_status <> 'failed'", (org, run["patient_id"])).fetchone()[0]
         if recent and recent[:10] > (today - timedelta(days=engine.FREQ_CAP_DAYS)).isoformat():
-            blockers.append(f"Already messaged on {params.pretty_date(recent)}. At most one message a week.")
-        return {"blockers": blockers, "params": plist, "rendered": params.render(run["preview"], plist, run["template"]), "to": digits}
+            block("weekly_cap", f"Already messaged on {params.pretty_date(recent)}. At most one message a week.")
+        return {"blockers": blockers, "codes": codes, "params": plist, "rendered": params.render(run["preview"], plist, run["template"]), "to": digits}
 
     def queue(self, slug: str) -> dict:
         """Brings enrolments up to date, then lists what is waiting for a person."""
@@ -353,6 +358,50 @@ class OutreachService:
         finally:
             c.close()
         return {"items": items, "account_ok": account_ok, "refresh": summary}
+
+    def dry_run(self, slug: str) -> dict:
+        """What opening the queue would find, changing nothing: the real engine runs under the clinic's lock and is always rolled back,
+        so these rules cannot drift from the queue's. Returns counts, codes and sequence ids only: no patient, phone or message text."""
+        org = self._org(slug)
+        today = self.today()
+        c = self._connect()
+        try:
+            c.execute("BEGIN")
+            db.lock(c, org)
+            sequences = [{"id": i, "kind": k, "trigger": t, "active": bool(a)} for i, k, t, a in
+                         c.execute("SELECT id, kind, trigger, active FROM sequences WHERE organization_id = ? ORDER BY id", (org,)).fetchall()]
+            waiting = {r[0] for r in c.execute("SELECT id FROM sequence_step_runs WHERE organization_id = ? AND status = 'due'", (org,)).fetchall()}
+            missed = engine.missed_visits(c, org, today)
+            refresh = engine.refresh(c, org, today)
+            account_ok = self.channels.active_account(c, org) is not None
+            steps = []
+            for rid, status, reason, message_id, sid in c.execute(
+                    "SELECT r.id, r.status, r.reason, r.message_id, en.sequence_id FROM sequence_step_runs r "
+                    "JOIN sequence_enrolments en ON en.organization_id = r.organization_id AND en.id = r.enrolment_id "
+                    "JOIN sequences q ON q.organization_id = en.organization_id AND q.id = en.sequence_id "
+                    "JOIN sequence_steps s ON s.organization_id = q.organization_id AND s.sequence_id = q.id AND s.position = r.step_position "
+                    "WHERE r.organization_id = ? AND q.active = 1 AND r.status IN ('due', 'failed', 'sending') ORDER BY r.due_on, r.id", (org,)).fetchall():
+                step = {"sequence_id": sid, "status": status, "waiting": rid in waiting, "interrupted": reason == engine.INTERRUPTED,
+                        "error_code": None, "retryable": None}
+                step["blockers"] = self._prepare(c, org, self._load_run(c, org, rid), account_ok, today)["codes"]
+                if status == "failed" and not step["interrupted"]:
+                    row = c.execute("SELECT error_code FROM messages WHERE organization_id = ? AND id = ?", (org, message_id)).fetchone()
+                    step["error_code"] = row[0] if row else None
+                    meta = c.execute("SELECT metadata_json FROM audit_logs WHERE organization_id = ? AND entity_type = 'sequence_step_run' AND entity_id = ? "
+                                     "AND action = 'outreach.failed' ORDER BY seq DESC LIMIT 1", (org, rid)).fetchone()
+                    step["retryable"] = json.loads(meta[0]).get("retryable") if meta and meta[0] else None
+                steps.append(step)
+            total, no_consent, other_channel, enrolled = c.execute(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE communication_consent_status IS DISTINCT FROM 'granted'), "
+                "COUNT(*) FILTER (WHERE communication_consent_status = 'granted' AND preferred_channel IS DISTINCT FROM 'whatsapp'), "
+                "(SELECT COUNT(*) FROM sequence_enrolments en JOIN sequences q ON q.organization_id = en.organization_id AND q.id = en.sequence_id "
+                " WHERE en.organization_id = ? AND en.status = 'active' AND q.active = 1) FROM patients WHERE organization_id = ?", (org, org)).fetchone()
+            return {"as_of": today.isoformat(), "sequences": sequences, "refresh": refresh, "missed_visits": missed, "account_ok": account_ok,
+                    "steps": steps, "patients": {"total": total, "no_consent": no_consent, "other_channel": other_channel}, "active_enrolments": enrolled}
+        finally:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            c.close()
 
     def _decide(self, c, org: str, run_id: str, status: str, actor: str, reason: str | None, message_id: str | None = None) -> None:
         c.execute("UPDATE sequence_step_runs SET status = ?, reason = ?, message_id = COALESCE(?, message_id), decided_by_user_id = ?, decided_at = ? WHERE organization_id = ? AND id = ?",
@@ -391,7 +440,7 @@ class OutreachService:
             def fail(c):
                 c.execute("UPDATE messages SET delivery_status = 'failed', error_code = ?, error_message = ? WHERE organization_id = ? AND id = ?", (e.code, str(e)[:200], org, mid))
                 self._decide(c, org, run_id, "failed", actor, "WhatsApp could not send this. You can retry or skip it.")
-                self._audit(c, org, actor, "outreach.failed", "sequence_step_run", run_id, {"code": e.code})
+                self._audit(c, org, actor, "outreach.failed", "sequence_step_run", run_id, {"code": e.code, "retryable": e.retryable})
             self._tx(org, fail)
             raise ChannelError(502, "WhatsApp could not send this message. You can retry it, or skip it.", code=e.code) from None
 

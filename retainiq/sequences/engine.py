@@ -12,6 +12,7 @@ MAX_CATCHUP_DAYS = 14       # how far back an after-visit sequence reaches after
 SENDING_TIMEOUT = timedelta(minutes=10)
 LOW_RATING = 3              # a rating at or below this within RATING_LOOKBACK_DAYS keeps a patient out of review requests
 RATING_LOOKBACK_DAYS = 60
+INTERRUPTED = 'Interrupted: check the thread, then retry or skip.'
 
 
 def months_ago(d: date, months: int) -> date:
@@ -47,15 +48,15 @@ def _visits_since(cfg: dict, today: date, last: str | None) -> str:
     return max(start - timedelta(days=lookback), today - timedelta(days=max(MAX_CATCHUP_DAYS, lookback))).isoformat()
 
 
-def _enrol_after_visit(c, org: str, seq_id: str, kind: str, cfg: dict, today: date, last: str | None) -> int:
-    since = _visits_since(cfg, today, last)
+def _after_visit_candidates(c, org: str, seq_id: str, kind: str, cfg: dict, today: date, since: str, until: str) -> list[tuple[str, str]]:
+    """(visit, patient) for every visit between `since` and `until` that this sequence would take."""
     treat = [int(t) for t in cfg.get("treatment_ids") or []]
     sql = ("SELECT DISTINCT ON (e.patient_id) v.id, e.patient_id FROM visits v "
            "JOIN treatment_episodes e ON e.organization_id = v.organization_id AND e.id = v.treatment_episode_id "
            "JOIN patients p ON p.organization_id = e.organization_id AND p.id = e.patient_id "
            "WHERE v.organization_id = ? AND v.status = 'completed' AND left(v.visit_date, 10) BETWEEN ? AND ? "
            "AND p.communication_consent_status = 'granted' AND p.preferred_channel = 'whatsapp' ")
-    args: list = [org, since, today.isoformat()]
+    args: list = [org, since, until]
     if treat:
         sql += "AND e.clinic_treatment_id IN (" + ", ".join("?" * len(treat)) + ") "
         args += treat
@@ -68,7 +69,11 @@ def _enrol_after_visit(c, org: str, seq_id: str, kind: str, cfg: dict, today: da
         args += [LOW_RATING, (today - timedelta(days=RATING_LOOKBACK_DAYS)).isoformat()]
     sql += "ORDER BY e.patient_id, v.visit_date DESC LIMIT ?"
     args.append(ENROL_BATCH)
-    rows = c.execute(sql, args).fetchall()
+    return c.execute(sql, args).fetchall()
+
+
+def _enrol_after_visit(c, org: str, seq_id: str, kind: str, cfg: dict, today: date, last: str | None) -> int:
+    rows = _after_visit_candidates(c, org, seq_id, kind, cfg, today, _visits_since(cfg, today, last), today.isoformat())
     for vid, pid in rows:
         c.execute("INSERT INTO sequence_enrolments (id, organization_id, sequence_id, patient_id, source_visit_id, enrolled_on) VALUES (gen_random_uuid()::text, ?, ?, ?, ?, ?) "
                   "ON CONFLICT DO NOTHING", (org, seq_id, pid, vid, today.isoformat()))
@@ -82,12 +87,28 @@ def _has_visit_since(c, org: str, patient_id: str, since: str) -> bool:
                      (org, patient_id, since)).fetchone() is not None
 
 
+def missed_visits(c, org: str, today: date) -> dict[str, int]:
+    """Per after-visit sequence, visits the next refresh can no longer reach: after the last run's window, before this one's. Ask before refreshing."""
+    out = {}
+    for seq_id, kind, cfg_json, last in c.execute("SELECT id, kind, config_json, last_refreshed_on FROM sequences "
+                                                  "WHERE organization_id = ? AND active = 1 AND trigger = 'after_visit' AND last_refreshed_on IS NOT NULL", (org,)).fetchall():
+        cfg = json.loads(cfg_json or "{}")
+        first = (date.fromisoformat(last) - timedelta(days=int(cfg.get("lookback_days", 3)))).isoformat()
+        since = _visits_since(cfg, today, last)
+        if first < since:
+            until = (date.fromisoformat(since) - timedelta(days=1)).isoformat()
+            n = len(_after_visit_candidates(c, org, seq_id, kind, cfg, today, first, until))
+            if n:
+                out[seq_id] = n
+    return out
+
+
 def refresh(c, org: str, today: date) -> dict:
     out = {"enrolled": 0, "stopped": 0, "completed": 0, "due": 0, "recovered": 0}
     # steps that were being sent when something crashed come back as failed, so a person can retry them
     out["recovered"] = c.execute(
-        "UPDATE sequence_step_runs SET status = 'failed', reason = 'Interrupted: check the thread, then retry or skip.' "
-        "WHERE organization_id = ? AND status = 'sending' AND decided_at < ?", (org, (_utcnow() - SENDING_TIMEOUT).strftime("%Y-%m-%dT%H:%M:%SZ"))).rowcount
+        "UPDATE sequence_step_runs SET status = 'failed', reason = ? "
+        "WHERE organization_id = ? AND status = 'sending' AND decided_at < ?", (INTERRUPTED, org, (_utcnow() - SENDING_TIMEOUT).strftime("%Y-%m-%dT%H:%M:%SZ"))).rowcount
 
     for seq_id, kind, trigger, cfg_json, last in c.execute("SELECT id, kind, trigger, config_json, last_refreshed_on FROM sequences WHERE organization_id = ? AND active = 1", (org,)).fetchall():
         cfg = json.loads(cfg_json or "{}")

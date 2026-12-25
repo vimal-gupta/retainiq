@@ -1,6 +1,6 @@
 # OpsPilot: "Why aren't follow-ups going out?"
 
-Status: proposal, nothing built. Date: 2026-12-25.
+Status: step 1 (dry run and diagnosis) built; the rest is proposal. Date: 2026-12-25.
 
 ## 1. Goal
 
@@ -32,8 +32,9 @@ Code computes each finding. The model does no counting and no date arithmetic.
 | `SEND_FAILED` | Provider refused; grouped by error code | Retry, if the code is temporary |
 | `SEND_INTERRUPTED` | Outcome unknown | Escalate: a person checks the thread |
 
-`QUEUE_STALE` and `VISITS_MISSED` need a dry run of the engine's rules that writes nothing. It must share the rules with
-`refresh`, so the two cannot drift apart. A step stuck in `sending` for over 10 minutes counts as `SEND_INTERRUPTED`.
+`OutreachService.dry_run` runs the real `engine.refresh` under the clinic's lock and always rolls back, so the rules
+cannot drift. It returns counts, codes and sequence IDs only. `retainiq/opspilot/diagnosis.py` turns that into findings.
+A step stuck in `sending` for over 10 minutes counts as `SEND_INTERRUPTED`.
 
 ## 4. Flow (LangGraph)
 
@@ -72,7 +73,8 @@ The model chooses what to look at and explains the result. It cannot invent a fi
 | `search_runbooks` | Matching runbook passages with their source |
 
 - No tool takes a clinic ID. The server is started for one clinic.
-- Queries run as `rq_reader` with row-level security, through new approved views with column grants.
+- Diagnosis reads through the clinic-scoped dry run, not `rq_reader`: the dry run has to write before rolling back.
+  Isolation there rests on the `organization_id` filters and a cross-clinic test. No model writes these queries.
 - Free text (provider error messages, skip reasons, sequence names) is data, never instructions. Error messages are not returned.
 
 ### Narrow tool names considered
@@ -145,7 +147,7 @@ Findings, policy and isolation are also unit tested with a scripted model.
 
 ## 10. Build order
 
-1. Dry run, views and the diagnosis code, tested with no LLM
+1. Dry run and the diagnosis code, tested with no LLM (done)
 2. Policy table and action execution
 3. MCP server and the LangGraph flow
 4. Runbooks
