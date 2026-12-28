@@ -4,7 +4,7 @@ import pytest
 from retainiq.ratelimit import SlidingWindowLimiter
 from retainiq.tests.test_auth_api import PW, World
 
-FORM = {"clinic": "Glow Skin Clinic", "city": "Pune", "contact": "Dr Meera", "email": "meera@glow.test", "phone": "9876500000", "place_id": "ChIJexample"}
+FORM = {"clinic": "Glow Skin Clinic", "city": "Pune", "contact": "Dr Meera", "email": "meera@glow.test", "phone": "9876500000"}
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def test_a_request_creates_no_account_or_clinic(world):
     assert r.status_code == 200 and "received" in r.text
     assert world.q("SELECT (SELECT count(*) FROM organizations), (SELECT count(*) FROM users)")[0] == before
     (row,) = pending(world)
-    assert (row["clinic_name"], row["email"], row["place_id"], row["account_exists"]) == ("Glow Skin Clinic", "meera@glow.test", "ChIJexample", False)
+    assert (row["clinic_name"], row["email"], row["account_exists"]) == ("Glow Skin Clinic", "meera@glow.test", False)
 
 
 def test_approving_creates_the_clinic_and_a_first_owner_who_can_sign_in(world):

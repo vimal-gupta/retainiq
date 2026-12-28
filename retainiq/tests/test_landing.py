@@ -1,4 +1,4 @@
-"""The public Reputation page: readable by anyone, static, and honest about what the product does."""
+"""The public landing page: readable by anyone, static, and honest about what the product does."""
 import re
 
 from fastapi.testclient import TestClient
@@ -15,7 +15,7 @@ def test_anyone_can_read_it_without_a_database(monkeypatch):
     monkeypatch.setattr("retainiq.web.app.build_service", lambda **kw: (_ for _ in ()).throw(AssertionError("the page loaded the service")))
     r = page()
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
-    assert "RetainIQ Reputation" in r.text and 'href="/"' in r.text
+    assert 'href="/reputation/check"' in r.text and 'href="/reputation/request"' in r.text and 'href="/"' in r.text
     assert "default-src 'self'" in r.headers["content-security-policy"]
 
 
@@ -30,3 +30,8 @@ def test_it_promises_nothing_we_do_not_do():
     for claim in ("guarantee", "₹", "5-star", "five-star", "higher rating", "more reviews"):
         assert claim not in text, claim
     assert "not affiliated with" in text
+
+
+def test_the_rating_lookup_is_gone():
+    client = TestClient(create_app())
+    assert client.get("/reputation/audit").status_code == 404 and "/reputation/audit" not in client.get("/reputation").text

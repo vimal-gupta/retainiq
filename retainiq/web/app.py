@@ -19,7 +19,6 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
-from retainiq.reputation.places import PlacesError
 from retainiq.reputation.signups import SignupIn
 from retainiq.web import public
 from retainiq.data import db as pg
@@ -47,6 +46,8 @@ FRIENDLY_STOP = {
 # 'unsafe-inline' stays for styles only (the page uses style attributes); everything else is locked to this origin.
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+# The recall check reads a file of patient visits in the browser. The browser itself stops that page from sending it anywhere.
+CHECK_CSP = CSP.replace("connect-src 'self'", "connect-src 'none'").replace("form-action 'self'", "form-action 'none'")
 
 
 class CommitRequest(BaseModel):
@@ -386,9 +387,16 @@ def create_app(service: ChatService | None = None) -> FastAPI:
     def reputation():
         return HTMLResponse((PAGES / "reputation.html").read_text(encoding="utf-8"))
 
-    # ---- anonymous Reputation pages: the live audit and the request to join -----------------------------------------
+    @app.get("/reputation/check")
+    def recall_check():
+        page = STATIC / "check.html"
+        if not page.is_file():
+            return HTMLResponse("<h1>UI not built</h1>", status_code=503)
+        return HTMLResponse(page.read_text(), headers={"Content-Security-Policy": CHECK_CSP, "Cache-Control": "no-cache"})
+
+    # ---- anonymous Reputation pages: the request to join -----------------------------------------
     async def public_form(request: Request) -> dict:
-        """A small urlencoded form. Another site may not post it for a visitor: each post costs money or writes a row."""
+        """A small urlencoded form. Another site may not post it for a visitor: each post writes a row."""
         if request.headers.get("sec-fetch-site") == "cross-site":
             raise HTTPException(403, "Please use the form on this site.")
         body = b""
@@ -398,32 +406,9 @@ def create_app(service: ChatService | None = None) -> FastAPI:
                 raise HTTPException(413, "That is too long.")
         return {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
 
-    @app.get("/reputation/audit")
-    def audit_page():
-        return HTMLResponse(public.audit_form())
-
-    @app.post("/reputation/audit")
-    def audit_lookup(request: Request, form: dict = Depends(public_form)):
-        clinic, city = " ".join(form.get("clinic", "").split()), " ".join(form.get("city", "").split())
-
-        def again(message: str, status: int = 200):
-            return HTMLResponse(public.audit_form(clinic, city, message), status_code=status)
-        if not (2 <= len(clinic) <= 120 and 2 <= len(city) <= 80):
-            return again("Enter the clinic's name and city.", 422)
-        service = svc()
-        if service.places is None:
-            return again("The lookup is not available right now.")
-        if not service.audit_ip_limiter.allow(client_ip(request)) or not service.audit_daily_limiter.allow("all"):
-            return again("Too many lookups. Please try again later.", 429)
-        try:
-            found = service.places.search(f"{clinic}, {city}")
-        except PlacesError:
-            return again("The lookup failed. Please try again later.", 503)
-        return HTMLResponse(public.audit_result(clinic, city, found))
-
     @app.get("/reputation/request")
-    def request_page(clinic: str = "", city: str = "", place_id: str = ""):
-        return HTMLResponse(public.request_form({"clinic": clinic[:120], "city": city[:80], "place_id": place_id[:300]}))
+    def request_page():
+        return HTMLResponse(public.request_form())
 
     @app.post("/reputation/request")
     def request_submit(request: Request, form: dict = Depends(public_form)):

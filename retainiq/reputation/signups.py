@@ -20,7 +20,6 @@ class SignupIn(BaseModel):
     contact: str = Field(min_length=2, max_length=100)
     email: str = Field(max_length=254)
     phone: str = Field(default="", max_length=30)
-    place_id: str = Field(default="", max_length=300, pattern=r"^[A-Za-z0-9_-]*$")
 
     @field_validator("email")
     @classmethod
@@ -43,8 +42,8 @@ class SignupService:
             if c.execute("SELECT count(*) FROM signup_requests WHERE status = 'pending'").fetchone()[0] >= MAX_PENDING:
                 c.execute("ROLLBACK")
                 raise DomainError(503, "We cannot take new requests at the moment. Please try again later.")
-            c.execute("INSERT INTO signup_requests (id, clinic_name, city, contact_name, email, phone, place_id) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                      "ON CONFLICT DO NOTHING", (str(uuid.uuid4()), s.clinic, s.city, s.contact, s.email, s.phone or None, s.place_id or None))
+            c.execute("INSERT INTO signup_requests (id, clinic_name, city, contact_name, email, phone) VALUES (?, ?, ?, ?, ?, ?) "
+                      "ON CONFLICT DO NOTHING", (str(uuid.uuid4()), s.clinic, s.city, s.contact, s.email, s.phone or None))
             c.execute("COMMIT")
         finally:
             c.close()
@@ -52,12 +51,12 @@ class SignupService:
     def pending(self) -> list[dict]:
         c = db.connect(self.dsn)
         try:
-            rows = c.execute("SELECT r.id, r.clinic_name, r.city, r.contact_name, r.email, r.phone, r.place_id, r.created_at, "
+            rows = c.execute("SELECT r.id, r.clinic_name, r.city, r.contact_name, r.email, r.phone, r.created_at, "
                              "EXISTS (SELECT 1 FROM users u WHERE u.email = r.email) FROM signup_requests r WHERE r.status = 'pending' "
                              "ORDER BY r.created_at, r.id").fetchall()
         finally:
             c.close()
-        keys = ("id", "clinic_name", "city", "contact_name", "email", "phone", "place_id", "created_at", "account_exists")
+        keys = ("id", "clinic_name", "city", "contact_name", "email", "phone", "created_at", "account_exists")
         return [{**dict(zip(keys, r)), "account_exists": bool(r[-1])} for r in rows]
 
     def approve(self, actor: str, request_id: str, slug: str, category: str) -> dict:

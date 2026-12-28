@@ -1051,7 +1051,7 @@ CREATE TABLE IF NOT EXISTS signup_requests (
     contact_name        TEXT NOT NULL,
     email               citext NOT NULL,
     phone               TEXT,
-    place_id            TEXT,                -- the one thing Google's terms allow us to keep from a lookup
+    place_id            TEXT,                -- unused since the rating lookup was removed; kept because live databases have it
     status              TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved')),
     organization_id     TEXT REFERENCES organizations(id) ON DELETE RESTRICT,
     created_at          TEXT NOT NULL DEFAULT rq_now(),

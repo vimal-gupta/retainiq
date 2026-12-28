@@ -7,7 +7,6 @@ is never read from the request body.
 import hashlib
 import hmac
 import json
-import os
 import re
 import threading
 import time
@@ -36,7 +35,6 @@ from retainiq.channel_gateway.agent import Concierge
 from retainiq.channel_gateway.service import ChannelService
 from retainiq.channel_gateway.whatsapp import WhatsAppCloud
 from retainiq.ratelimit import SlidingWindowLimiter  # noqa: F401  (re-exported)
-from retainiq.reputation.places import Places
 from retainiq.reputation.signups import SignupService
 from retainiq.sequences.service import OutreachService
 from retainiq.transactions import CommandService, CommitResult, DomainError
@@ -130,11 +128,7 @@ class ChatService:
         self.platform = PlatformService(self.commands, self.users)
         self.imports = ImportService(self.commands, lambda: self.today())
         self.admin_limiter = SlidingWindowLimiter(60, 60.0)
-        # the anonymous Reputation pages: each lookup costs money, so one visitor and the whole day are both capped
-        self.places = Places.from_env()
-        self.signups = SignupService(dsn, self.platform)
-        self.audit_ip_limiter = SlidingWindowLimiter(10, 3600.0)
-        self.audit_daily_limiter = SlidingWindowLimiter(int(os.environ.get("AUDIT_DAILY_LIMIT") or 100), 86400.0)
+        self.signups = SignupService(dsn, self.platform)          # requests to join from the public page
         self.signup_ip_limiter = SlidingWindowLimiter(5, 3600.0)
         self.search_limiter = SlidingWindowLimiter(60, 60.0)
         self.profile_limiter = SlidingWindowLimiter(60, 60.0)

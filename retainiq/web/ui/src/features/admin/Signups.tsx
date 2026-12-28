@@ -16,7 +16,6 @@ function Request({ r, categories, onApprove, onReject }: { r: SignupRequest; cat
       <div className="who">
         <b>{r.clinic_name}</b> <span className="sub2">{r.city}</span>
         <div className="sub2">{[r.contact_name, r.email, r.phone, r.created_at.slice(0, 10)].filter(Boolean).join(' · ')}</div>
-        {r.place_id && <div className="sub2"><a href={'https://www.google.com/maps/place/?q=place_id:' + encodeURIComponent(r.place_id)} target="_blank" rel="noopener noreferrer">The business they picked</a></div>}
         {r.account_exists && <Warn>An account with this email already exists. Approving adds the new clinic to it: check the request is really theirs.</Warn>}
       </div>
       <div className="act">
