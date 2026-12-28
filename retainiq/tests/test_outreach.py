@@ -236,18 +236,32 @@ def test_a_full_batch_does_not_move_the_window_past_visits_still_waiting(world, 
     assert len(queue(world)["items"]) == 2
 
 
-def test_review_requests_skip_patients_who_recently_rated_low_and_need_the_link(world):
+def rate_low(world, pid):
+    world.q("INSERT INTO reviews (id, organization_id, patient_id, rating, status, received_at) VALUES (?, ?, ?, 2, 'received', '2026-10-10T00:00:00Z')", str(uuid.uuid4()), world.orgs["smilecraft"], pid)
+
+
+def test_review_requests_go_to_patients_whatever_they_rated_and_need_the_link(world):
+    """Asking only happier patients for a public review is review gating, so a rating never decides who is asked."""
     tid = template(world, "review_ask", "Review request", "Hi {{1}}, would you review {{2}}? {{3}}", ("patient_first_name", "clinic_name", "review_link"))
     sequence(world, tid, kind="review_request", steps=[{"delay_days": 0, "template_id": tid}])
     happy = patient(world, "Happy Patient", "+919000033331", last_visit="2026-10-25")
     unhappy = patient(world, "Unhappy Patient", "+919000033332", last_visit="2026-10-25")
-    world.q("INSERT INTO reviews (id, organization_id, patient_id, rating, status, received_at) VALUES (?, ?, ?, 2, 'received', '2026-10-10T00:00:00Z')", str(uuid.uuid4()), world.orgs["smilecraft"], unhappy)
+    rate_low(world, unhappy)
     items = queue(world)["items"]
-    assert [i["patient"]["id"] for i in items] == [happy] and "Missing: review link" in items[0]["blockers"][0]
+    assert sorted(i["patient"]["id"] for i in items) == sorted([happy, unhappy]) and "Missing: review link" in items[0]["blockers"][0]
     assert send(world, items[0]["run_id"]).status_code == 409 and not world.fake.templates
     assert world.admin.post("/api/outreach/review-link", json={"url": "http://insecure.example"}).status_code == 422
     assert world.admin.post("/api/outreach/review-link", json={"url": LINK}).status_code == 200
-    assert send(world, items[0]["run_id"]).status_code == 200 and world.fake.templates[0]["params"] == ["Happy", "Smilecraft Dental", LINK]
+    assert send(world, items[0]["run_id"]).status_code == 200 and world.fake.templates[0]["params"][1:] == ["Smilecraft Dental", LINK]
+
+
+def test_a_sequence_saved_with_the_old_low_rating_option_no_longer_filters(world):
+    """Custom sequences could opt into the same filter; rows saved that way are still in the database."""
+    sid = sequence(world, template(world), kind="custom", trigger="after_visit")
+    world.q("UPDATE sequences SET config_json = ? WHERE id = ?", json.dumps({"lookback_days": 3, "treatment_ids": [], "skip_if_low_rating": True}), sid)
+    unhappy = patient(world, last_visit="2026-10-25")
+    rate_low(world, unhappy)
+    assert [i["patient"]["id"] for i in queue(world)["items"]] == [unhappy]
 
 
 # ---- sending -------------------------------------------------------------------------------------------------------------------------------

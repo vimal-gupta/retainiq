@@ -10,8 +10,6 @@ FREQ_CAP_DAYS = 7           # at most one sequence message to a patient per week
 ENROL_BATCH = 200
 MAX_CATCHUP_DAYS = 14       # how far back an after-visit sequence reaches after a gap: a later 'how are you healing?' does more harm than none
 SENDING_TIMEOUT = timedelta(minutes=10)
-LOW_RATING = 3              # a rating at or below this within RATING_LOOKBACK_DAYS keeps a patient out of review requests
-RATING_LOOKBACK_DAYS = 60
 INTERRUPTED = 'Interrupted: check the thread, then retry or skip.'
 
 
@@ -48,7 +46,7 @@ def _visits_since(cfg: dict, today: date, last: str | None) -> str:
     return max(start - timedelta(days=lookback), today - timedelta(days=max(MAX_CATCHUP_DAYS, lookback))).isoformat()
 
 
-def _after_visit_candidates(c, org: str, seq_id: str, kind: str, cfg: dict, today: date, since: str, until: str) -> list[tuple[str, str]]:
+def _after_visit_candidates(c, org: str, seq_id: str, cfg: dict, today: date, since: str, until: str) -> list[tuple[str, str]]:
     """(visit, patient) for every visit between `since` and `until` that this sequence would take."""
     treat = [int(t) for t in cfg.get("treatment_ids") or []]
     sql = ("SELECT DISTINCT ON (e.patient_id) v.id, e.patient_id FROM visits v "
@@ -63,17 +61,13 @@ def _after_visit_candidates(c, org: str, seq_id: str, kind: str, cfg: dict, toda
     sql += ("AND NOT EXISTS (SELECT 1 FROM sequence_enrolments x WHERE x.organization_id = v.organization_id AND x.sequence_id = ? AND x.patient_id = e.patient_id "
             "AND (x.status = 'active' OR x.source_visit_id = v.id)) ")
     args.append(seq_id)
-    if kind == "review_request" or cfg.get("skip_if_low_rating"):
-        sql += ("AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.organization_id = e.organization_id AND r.patient_id = e.patient_id AND r.rating <= ? "
-                "AND left(COALESCE(r.received_at, r.created_at), 10) > ?) ")
-        args += [LOW_RATING, (today - timedelta(days=RATING_LOOKBACK_DAYS)).isoformat()]
     sql += "ORDER BY e.patient_id, v.visit_date DESC LIMIT ?"
     args.append(ENROL_BATCH)
     return c.execute(sql, args).fetchall()
 
 
-def _enrol_after_visit(c, org: str, seq_id: str, kind: str, cfg: dict, today: date, last: str | None) -> int:
-    rows = _after_visit_candidates(c, org, seq_id, kind, cfg, today, _visits_since(cfg, today, last), today.isoformat())
+def _enrol_after_visit(c, org: str, seq_id: str, cfg: dict, today: date, last: str | None) -> int:
+    rows = _after_visit_candidates(c, org, seq_id, cfg, today, _visits_since(cfg, today, last), today.isoformat())
     for vid, pid in rows:
         c.execute("INSERT INTO sequence_enrolments (id, organization_id, sequence_id, patient_id, source_visit_id, enrolled_on) VALUES (gen_random_uuid()::text, ?, ?, ?, ?, ?) "
                   "ON CONFLICT DO NOTHING", (org, seq_id, pid, vid, today.isoformat()))
@@ -90,14 +84,14 @@ def _has_visit_since(c, org: str, patient_id: str, since: str) -> bool:
 def missed_visits(c, org: str, today: date) -> dict[str, int]:
     """Per after-visit sequence, visits the next refresh can no longer reach: after the last run's window, before this one's. Ask before refreshing."""
     out = {}
-    for seq_id, kind, cfg_json, last in c.execute("SELECT id, kind, config_json, last_refreshed_on FROM sequences "
+    for seq_id, cfg_json, last in c.execute("SELECT id, config_json, last_refreshed_on FROM sequences "
                                                   "WHERE organization_id = ? AND active = 1 AND trigger = 'after_visit' AND last_refreshed_on IS NOT NULL", (org,)).fetchall():
         cfg = json.loads(cfg_json or "{}")
         first = (date.fromisoformat(last) - timedelta(days=int(cfg.get("lookback_days", 3)))).isoformat()
         since = _visits_since(cfg, today, last)
         if first < since:
             until = (date.fromisoformat(since) - timedelta(days=1)).isoformat()
-            n = len(_after_visit_candidates(c, org, seq_id, kind, cfg, today, first, until))
+            n = len(_after_visit_candidates(c, org, seq_id, cfg, today, first, until))
             if n:
                 out[seq_id] = n
     return out
@@ -110,9 +104,9 @@ def refresh(c, org: str, today: date) -> dict:
         "UPDATE sequence_step_runs SET status = 'failed', reason = ? "
         "WHERE organization_id = ? AND status = 'sending' AND decided_at < ?", (INTERRUPTED, org, (_utcnow() - SENDING_TIMEOUT).strftime("%Y-%m-%dT%H:%M:%SZ"))).rowcount
 
-    for seq_id, kind, trigger, cfg_json, last in c.execute("SELECT id, kind, trigger, config_json, last_refreshed_on FROM sequences WHERE organization_id = ? AND active = 1", (org,)).fetchall():
+    for seq_id, trigger, cfg_json, last in c.execute("SELECT id, trigger, config_json, last_refreshed_on FROM sequences WHERE organization_id = ? AND active = 1", (org,)).fetchall():
         cfg = json.loads(cfg_json or "{}")
-        n = _enrol_lapsed(c, org, seq_id, cfg, today) if trigger == "lapsed" else _enrol_after_visit(c, org, seq_id, kind, cfg, today, last)
+        n = _enrol_lapsed(c, org, seq_id, cfg, today) if trigger == "lapsed" else _enrol_after_visit(c, org, seq_id, cfg, today, last)
         out["enrolled"] += n
         if n < ENROL_BATCH:       # a full batch may have left visits behind: keep the window where it is until they are all in
             c.execute("UPDATE sequences SET last_refreshed_on = ? WHERE organization_id = ? AND id = ?", (today.isoformat(), org, seq_id))

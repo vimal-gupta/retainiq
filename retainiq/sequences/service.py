@@ -36,7 +36,6 @@ class AfterVisitConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lookback_days: int = Field(default=3, ge=1, le=14)
     treatment_ids: list[int] = Field(default_factory=list, max_length=50)
-    skip_if_low_rating: bool = False
 
 
 class StepIn(BaseModel):

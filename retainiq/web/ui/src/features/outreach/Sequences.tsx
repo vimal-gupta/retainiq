@@ -9,15 +9,15 @@ import { fmtN } from '../../lib/format'
 import { KIND_LABEL, type Sequence, type Template, type TemplateList } from './types'
 
 const DEFAULT_STEPS: Record<string, number[]> = { recall: [0, 14], post_care: [1, 3, 7], review_request: [3], custom: [0] }
-interface Draft { id: string | null; name: string; kind: string; trigger: string; months: string; lookback: string; treatments: number[]; skipLow: boolean; steps: { delay: string; template: string }[] }
+interface Draft { id: string | null; name: string; kind: string; trigger: string; months: string; lookback: string; treatments: number[]; steps: { delay: string; template: string }[] }
 
 const blank = (kind = 'recall', templates: Template[] = []): Draft => ({
-  id: null, name: '', kind, trigger: kind === 'recall' ? 'lapsed' : 'after_visit', months: '6', lookback: '3', treatments: [], skipLow: false,
+  id: null, name: '', kind, trigger: kind === 'recall' ? 'lapsed' : 'after_visit', months: '6', lookback: '3', treatments: [],
   steps: DEFAULT_STEPS[kind].map((d) => ({ delay: String(d), template: templates[0]?.template_id ?? '' })),
 })
 const fromSeq = (s: Sequence): Draft => ({
   id: s.sequence_id, name: s.name, kind: s.kind, trigger: s.trigger, months: String(s.config.months ?? 6), lookback: String(s.config.lookback_days ?? 3),
-  treatments: (s.config.treatment_ids as number[]) ?? [], skipLow: !!s.config.skip_if_low_rating, steps: s.steps.map((x) => ({ delay: String(x.delay_days), template: x.template_id })),
+  treatments: (s.config.treatment_ids as number[]) ?? [], steps: s.steps.map((x) => ({ delay: String(x.delay_days), template: x.template_id })),
 })
 
 function SequenceDialog({ draft, templates, onClose, onSaved }: { draft: Draft | null; templates: Template[]; onClose: () => void; onSaved: () => void }) {
@@ -30,7 +30,7 @@ function SequenceDialog({ draft, templates, onClose, onSaved }: { draft: Draft |
   const save = async (e: FormEvent) => {
     e.preventDefault(); setErr('')
     const lapsed = d.trigger === 'lapsed'
-    const config = lapsed ? { months: Number(d.months) } : { lookback_days: Number(d.lookback), treatment_ids: d.treatments, skip_if_low_rating: d.skipLow }
+    const config = lapsed ? { months: Number(d.months) } : { lookback_days: Number(d.lookback), treatment_ids: d.treatments }
     try {
       await api('/api/outreach/sequences' + (d.id ? '/' + d.id : ''), { body: { name: d.name.trim(), kind: d.kind, trigger: d.kind === 'custom' ? d.trigger : null, config, steps: d.steps.map((s) => ({ delay_days: Number(s.delay), template_id: s.template })) } })
       onSaved()
@@ -50,7 +50,6 @@ function SequenceDialog({ draft, templates, onClose, onSaved }: { draft: Draft |
               <label>Days after a visit that still count<input id="seq-lookback" inputMode="numeric" value={d.lookback} onChange={(e) => set({ lookback: e.target.value })} /></label>
               {treatments.length > 0 && <fieldset className="varpick"><legend className="sub2">Only these treatments (none ticked = all)</legend>
                 {treatments.map((t) => <label key={t.id} className="check"><input type="checkbox" checked={d.treatments.includes(t.id)} onChange={(e) => set({ treatments: e.target.checked ? [...d.treatments, t.id] : d.treatments.filter((x) => x !== t.id) })} />{t.name}</label>)}</fieldset>}
-              {d.kind === 'custom' && <label className="check"><input type="checkbox" checked={d.skipLow} onChange={(e) => set({ skipLow: e.target.checked })} /> Skip patients who rated us low recently</label>}
             </>
           )}
         <b>Steps</b>
