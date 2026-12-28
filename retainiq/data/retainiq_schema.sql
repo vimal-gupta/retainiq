@@ -1041,3 +1041,21 @@ GRANT SELECT (id, organization_id, name, kind, trigger, active) ON sequences TO 
 GRANT SELECT (id, organization_id, sequence_id, status, stopped_reason) ON sequence_enrolments TO rq_reader;
 GRANT SELECT (organization_id, enrolment_id, status) ON sequence_step_runs TO rq_reader;
 GRANT SELECT (organization_id, patient_id, status, recorded_at) ON consent_events TO rq_reader;
+
+-- Requests to join from the public page: business contact details only, never patient data. Read and decided by the platform
+-- admin; rq_reader has no grant on it. A rejected request is deleted.
+CREATE TABLE IF NOT EXISTS signup_requests (
+    id                  TEXT PRIMARY KEY,
+    clinic_name         TEXT NOT NULL CHECK (length(clinic_name) BETWEEN 2 AND 120),
+    city                TEXT NOT NULL,
+    contact_name        TEXT NOT NULL,
+    email               citext NOT NULL,
+    phone               TEXT,
+    place_id            TEXT,                -- the one thing Google's terms allow us to keep from a lookup
+    status              TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved')),
+    organization_id     TEXT REFERENCES organizations(id) ON DELETE RESTRICT,
+    created_at          TEXT NOT NULL DEFAULT rq_now(),
+    decided_at          TEXT,
+    decided_by          TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS signup_requests_pending_email ON signup_requests(email) WHERE status = 'pending';

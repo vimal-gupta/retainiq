@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RetainIQ Reputation: ask patients for honest reviews</title>
+  <meta name="description" content="A QR code, a reception sheet and a neutral invitation for your clinic's Google review page.">
+  <style>
+    :root { color-scheme: light dark; --bg: #f3f6f7; --card: #fff; --fg: #0f1e24; --muted: #5b6f77; --line: #dde5e8; --accent: #0f766e; --accent-fg: #fff; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0b1519; --card: #122128; --fg: #e6eff2; --muted: #8fa4ac; --line: #233942; --accent: #2dd4bf; --accent-fg: #06201d; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, sans-serif; }
+    main, header, footer { max-width: 880px; margin: 0 auto; padding: 20px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-weight: 700; }
+    h1 { font-size: clamp(28px, 6vw, 44px); line-height: 1.15; letter-spacing: -.02em; margin: 32px 0 12px; }
+    h2 { font-size: 20px; margin: 40px 0 12px; }
+    h3 { font-size: 16px; margin: 0 0 4px; }
+    p { margin: 0 0 12px; }
+    .lead { font-size: 18px; color: var(--muted); max-width: 60ch; }
+    .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    .card p, footer { color: var(--muted); font-size: 14px; }
+    .btn { display: inline-block; background: var(--accent); color: var(--accent-fg); text-decoration: none; border: 0; border-radius: 8px; padding: 10px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+    a { color: var(--accent); }
+    a.btn { color: var(--accent-fg); }
+    header > a:first-child { color: var(--fg); text-decoration: none; }
+    form { display: flex; flex-direction: column; gap: 12px; max-width: 460px; margin: 20px 0; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: 600; }
+    input { font: inherit; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); }
+    .note { color: var(--muted); font-size: 13px; }
+    .warn { color: #b45309; font-weight: 600; }
+    .figures { font-size: 18px; }
+    .trap { position: absolute; left: -9999px; }
+  </style>
+</head>
+<body>
+  <header><span>RetainIQ Reputation</span><a class="btn" href="/">Clinic sign in</a></header>
+  <main>
+    <h1>Make it easy for patients to leave an honest review</h1>
+    <p class="lead">For dermatology and aesthetics clinics. Put your Google review page one scan away, and invite every patient the same way.</p>
+    <p><a class="btn" href="/reputation/request">Request an account</a> &nbsp; <a href="/reputation/audit">Check your Google rating</a></p>
+
+    <h2>What your clinic gets</h2>
+    <div class="cards">
+      <div class="card"><h3>A QR code</h3><p>Made from your own Google review link. Download it for your cards and signs.</p></div>
+      <div class="card"><h3>A reception sheet</h3><p>One printable page with your clinic's name and the code.</p></div>
+      <div class="card"><h3>A neutral invitation</h3><p>Ready-made wording to copy, asking for honest feedback.</p></div>
+      <div class="card"><h3>WhatsApp follow-ups</h3><p>With your WhatsApp Business number and approved templates, see who is due a review request. Your staff send each one.</p></div>
+    </div>
+
+    <h2>How it works</h2>
+    <ol>
+      <li>You request an account. We review it and send your sign-in details.</li>
+      <li>You paste the review link from your Google Business Profile.</li>
+      <li>Your team prints the sheet or copies the invitation.</li>
+    </ol>
+
+    <h2>Fair by design</h2>
+    <p>Every patient is asked alike, whatever they might say. No rewards, and no screening out unhappy patients. Nothing is posted to Google for you: patients write their own reviews.</p>
+  </main>
+  <footer>RetainIQ is not affiliated with or endorsed by Google or WhatsApp.</footer>
+</body>
+</html>

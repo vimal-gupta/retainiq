@@ -2,10 +2,11 @@
 import { useState } from 'react'
 import { KSeg } from '../../components/kit'
 import MasterData from './MasterData'
+import { Signups } from './Signups'
 import { BillingPanel } from './platform/BillingPanel'
 import { PlatformControl } from './platform/PlatformControl'
 
-const SECTIONS = ['Overview', 'Billing', 'Master data'] as const
+const SECTIONS = ['Overview', 'Billing', 'Master data', 'Sign-ups'] as const
 type Section = (typeof SECTIONS)[number]
 
 export default function Admin() {
@@ -21,6 +22,7 @@ export default function Admin() {
         {section === 'Overview' && <PlatformControl onBilling={(slug) => { setFocus(slug); setSection('Billing') }} />}
         {section === 'Billing' && <BillingPanel focus={focus} onClearFocus={() => setFocus(null)} />}
         {section === 'Master data' && <MasterData />}
+        {section === 'Sign-ups' && <Signups />}
       </div>
     </div>
   )

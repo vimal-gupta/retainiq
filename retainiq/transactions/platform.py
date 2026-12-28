@@ -73,11 +73,14 @@ class PlatformService:
         return self._run(actor, "master_treatment.retired", f"{category}/{name}", op)
 
     def create_clinic(self, actor: str, slug: str, name: str, category: str, owner_email: str, owner_name: str, *,
-                      timezone: str = "Asia/Kolkata", currency: str = "INR", owner_password: str | None = None) -> dict:
-        """Onboard a clinic and its first owner atomically. The clinic is usable immediately (no restart)."""
+                      timezone: str = "Asia/Kolkata", currency: str = "INR", owner_password: str | None = None, then=None) -> dict:
+        """Onboard a clinic and its first owner atomically. The clinic is usable immediately (no restart).
+        `then(c, organization_id)` runs in the same transaction."""
         def op(c):
             org = catalog.create_clinic(c, slug, name, category, timezone=timezone, currency=currency)
             owner = self.users.add_clinic_user(c, slug.strip().lower(), owner_email, owner_name, "owner", owner_password)
+            if then:
+                then(c, org)
             return {"organization_id": org, "slug": slug.strip().lower(), "name": " ".join(name.split()), "category": category,
                     "owner_email": owner["email"], "temp_password": owner["temp_password"], "existing_account": owner["existing_account"]}
         out = self._run(actor, "clinic.created", slug.strip().lower(), op)

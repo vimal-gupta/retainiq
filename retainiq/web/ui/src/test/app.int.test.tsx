@@ -354,4 +354,17 @@ describe.skipIf(!process.env.UI_BASE)('the UI against a real server', () => {
     print.mockRestore()
     await p.close()
   })
+
+  it('sign-ups: a public request is approved in the console and hands back a temporary password', async () => {
+    const sent = await fetch(env.UI_BASE + '/reputation/request', { method: 'POST', body: new URLSearchParams({ clinic: 'Glow Skin Clinic', city: 'Pune', contact: 'Dr Meera', email: 'meera@ui.test' }) })
+    expect(sent.status).toBe(200)
+    const p = await loggedIn('root')
+    await p.click('psec-sign-ups')
+    await until(() => /Glow Skin Clinic/.test(text($('signups'))))
+    expect(text($('signups'))).toContain('meera@ui.test')
+    await p.user.click([...$('signups').querySelectorAll('button')].find((b) => b.textContent === 'Approve')!)
+    await until(() => /temporary password/i.test(text()))
+    await until(() => /No requests waiting/.test(text($('signups'))))
+    await p.close()
+  })
 })

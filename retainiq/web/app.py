@@ -11,13 +11,17 @@ Env: DATABASE_URL (PostgreSQL), SEED_DEMO_DATA=1 (fill an EMPTY database with sy
 import hmac
 import os
 from pathlib import Path
+from urllib.parse import parse_qs
 from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from retainiq.reputation.places import PlacesError
+from retainiq.reputation.signups import SignupIn
+from retainiq.web import public
 from retainiq.data import db as pg
 from retainiq.data import master_data
 from retainiq.data.generate import generate
@@ -30,6 +34,7 @@ from retainiq.web.service import (MAX_QUESTION_CHARS, ChatService, ServiceError,
                                          parse_admin_codes)
 
 STATIC = Path(__file__).parent / "static"
+PAGES = Path(__file__).parent / "pages"       # hand-written public pages: no script, no data
 COOKIE = "rq_session"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 FRIENDLY_STOP = {
@@ -166,6 +171,11 @@ class MasterRenameRequest(BaseModel):
     category: str = Field(max_length=40)
     name: str = Field(max_length=100)
     new_name: str = Field(max_length=100)
+
+
+class ApproveSignupRequest(BaseModel):
+    slug: str = Field(max_length=40)
+    category: str = Field(max_length=40)
 
 
 class CreateClinicRequest(BaseModel):
@@ -371,6 +381,63 @@ def create_app(service: ChatService | None = None) -> FastAPI:
         if not page.is_file():
             return HTMLResponse("<h1>UI not built</h1><p>Run <code>npm ci && npm run build</code> in retainiq/web/ui.</p>", status_code=503)
         return HTMLResponse(page.read_text())
+
+    @app.get("/reputation")
+    def reputation():
+        return HTMLResponse((PAGES / "reputation.html").read_text(encoding="utf-8"))
+
+    # ---- anonymous Reputation pages: the live audit and the request to join -----------------------------------------
+    async def public_form(request: Request) -> dict:
+        """A small urlencoded form. Another site may not post it for a visitor: each post costs money or writes a row."""
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            raise HTTPException(403, "Please use the form on this site.")
+        body = b""
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > 4096:
+                raise HTTPException(413, "That is too long.")
+        return {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
+
+    @app.get("/reputation/audit")
+    def audit_page():
+        return HTMLResponse(public.audit_form())
+
+    @app.post("/reputation/audit")
+    def audit_lookup(request: Request, form: dict = Depends(public_form)):
+        clinic, city = " ".join(form.get("clinic", "").split()), " ".join(form.get("city", "").split())
+
+        def again(message: str, status: int = 200):
+            return HTMLResponse(public.audit_form(clinic, city, message), status_code=status)
+        if not (2 <= len(clinic) <= 120 and 2 <= len(city) <= 80):
+            return again("Enter the clinic's name and city.", 422)
+        service = svc()
+        if service.places is None:
+            return again("The lookup is not available right now.")
+        if not service.audit_ip_limiter.allow(client_ip(request)) or not service.audit_daily_limiter.allow("all"):
+            return again("Too many lookups. Please try again later.", 429)
+        try:
+            found = service.places.search(f"{clinic}, {city}")
+        except PlacesError:
+            return again("The lookup failed. Please try again later.", 503)
+        return HTMLResponse(public.audit_result(clinic, city, found))
+
+    @app.get("/reputation/request")
+    def request_page(clinic: str = "", city: str = "", place_id: str = ""):
+        return HTMLResponse(public.request_form({"clinic": clinic[:120], "city": city[:80], "place_id": place_id[:300]}))
+
+    @app.post("/reputation/request")
+    def request_submit(request: Request, form: dict = Depends(public_form)):
+        if form.get("website"):                                   # hidden from people; only a form-filling bot writes here
+            return HTMLResponse(public.request_received())
+        try:
+            signup = SignupIn(**form)
+        except ValidationError:
+            return HTMLResponse(public.request_form(form, "Check the clinic name, city, your name and email."), status_code=422)
+        service = svc()
+        if not service.signup_ip_limiter.allow(client_ip(request)):
+            return HTMLResponse(public.request_form(form, "Too many requests. Please try again later."), status_code=429)
+        run(lambda: service.signups.submit(signup))
+        return HTMLResponse(public.request_received())
 
     STATIC.mkdir(exist_ok=True)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")      # the built bundles and stylesheet (no secrets here)
@@ -781,6 +848,19 @@ def create_app(service: ChatService | None = None) -> FastAPI:
     @app.post("/api/admin/master-treatments/retire")
     def admin_retire_master(req: MasterTreatmentRequest, p: Principal = Depends(need("platform.admin", clinic=False))):
         return admin_call(p, lambda s, actor: s.platform.retire_master(actor, req.category, req.name))
+
+    @app.get("/api/admin/signups")
+    def admin_signups(p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.signups.pending())
+
+    @app.post("/api/admin/signups/{request_id}/approve")
+    def admin_approve_signup(request_id: str, req: ApproveSignupRequest, p: Principal = Depends(need("platform.admin", clinic=False))):
+        """Creates the clinic and its first owner. The temporary password is returned once and never logged."""
+        return admin_call(p, lambda s, actor: s.signups.approve(actor, request_id, req.slug, req.category))
+
+    @app.post("/api/admin/signups/{request_id}/reject")
+    def admin_reject_signup(request_id: str, p: Principal = Depends(need("platform.admin", clinic=False))):
+        return admin_call(p, lambda s, actor: s.signups.reject(actor, request_id))
 
     @app.post("/api/admin/clinics")
     def admin_create_clinic(req: CreateClinicRequest, p: Principal = Depends(need("platform.admin", clinic=False))):
