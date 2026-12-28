@@ -13,3 +13,6 @@ export const KIND_LABEL: Record<string, string> = { recall: 'Recall', post_care:
 export const VARIABLES: Record<string, string> = {
   patient_first_name: "Patient's first name", clinic_name: 'Clinic name', last_visit_date: 'Date of last visit', review_link: 'Your review link',
 }
+
+/** Images arrive as data: URLs; everything is null until the clinic has saved a review link. */
+export interface ReviewToolkitData { clinic_name: string; review_url: string | null; invitation: string | null; qr_svg: string | null; qr_png: string | null }

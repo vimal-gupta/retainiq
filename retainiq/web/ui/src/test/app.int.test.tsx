@@ -1,5 +1,5 @@
 // Browser-level tests of the React UI against a real server and database. Skipped unless UI_BASE is set (retainiq/tests/test_ui.py sets it).
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
 import { fireEvent } from '@testing-library/react'
 import { $, PW, env, loggedIn, openApp, tabs, text, until } from './harness'
@@ -327,6 +327,31 @@ describe.skipIf(!process.env.UI_BASE)('the UI against a real server', () => {
     await p.user.click([...$('queuelist').querySelectorAll('button')].find((b) => /^Send$/.test(b.textContent ?? ''))!)
     await until(() => !/Ria Recall/.test(text($('s-outreach'))) || /Nothing is waiting/.test(text($('s-outreach'))))
     expect((await p.api('/api/outreach/queue')).json.items).toEqual([])
+    await p.close()
+  })
+
+  it('review toolkit: says what is missing, then shows the code and invitation to copy and print', async () => {
+    const p = await loggedIn('owner')
+    await p.click('t-outreach'); await p.click('osec-review-toolkit')
+    await until(() => /Add your review link under Templates/.test(text($('s-outreach'))))
+    expect($('toolkit-qr')).toBeNull()
+    expect((await p.api('/api/outreach/review-link', { body: { url: 'https://g.page/r/ui-clinic/review' } })).status).toBe(200)
+    await p.click('osec-to-send'); await p.click('osec-review-toolkit')
+    await until(() => $('toolkit-qr'))
+    expect($('toolkit-qr').getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,/)
+    expect($('toolkit-png').getAttribute('download')).toBe('review-qr.png')
+    expect($('toolkit-open').getAttribute('href')).toBe('https://g.page/r/ui-clinic/review')
+    await p.click('toolkit-copy')
+    await until(() => /Invitation copied/.test(text()))
+    expect(await navigator.clipboard.readText()).toMatch(/honest feedback.*ui-clinic/)
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+    await p.click('toolkit-print'); await until(() => print.mock.calls.length === 1)
+    const sheet = document.querySelector('body > .printsheet')!
+    expect(sheet.textContent).toContain('UI Clinic')
+    expect(sheet.querySelector('img')).toBeTruthy()
+    await p.click('t-dash')
+    expect(document.querySelector('.printsheet')).toBeNull()          // printing another tab must not print the sheet
+    print.mockRestore()
     await p.close()
   })
 })

@@ -149,6 +149,10 @@ class BatchRequest(BaseModel):
     ids: list[str] = Field(max_length=20)
 
 
+class ToolkitActivityRequest(BaseModel):
+    action: Literal["printed", "copied", "downloaded_png", "downloaded_svg"]
+
+
 class ReviewLinkRequest(BaseModel):
     url: str | None = Field(default=None, max_length=300)
 
@@ -686,6 +690,16 @@ def create_app(service: ChatService | None = None) -> FastAPI:
     @app.post("/api/outreach/review-link")
     def outreach_review_link(req: ReviewLinkRequest, p: Principal = Depends(need("outreach.manage"))):
         return run(lambda: svc().outreach.set_review_link(p.slug, p.actor, req.url))
+
+    @app.get("/api/outreach/review-toolkit")
+    def outreach_review_toolkit(p: Principal = Depends(need("outreach.view"))):
+        outreach_limit(p)
+        return run(lambda: svc().outreach.review_toolkit(p.slug))
+
+    @app.post("/api/outreach/review-toolkit/activity")
+    def outreach_review_toolkit_activity(req: ToolkitActivityRequest, p: Principal = Depends(need("outreach.view"))):
+        outreach_limit(p)
+        return run(lambda: svc().outreach.record_toolkit(p.slug, p.actor, req.action))
 
     @app.get("/api/providers")
     def providers(all: bool = False, p: Principal = Depends(need("providers.list"))):

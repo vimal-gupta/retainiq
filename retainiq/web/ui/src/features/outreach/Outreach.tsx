@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useSession } from '../../app/session'
 import { Seg } from '../../components/ui'
+import { ReviewToolkit } from './ReviewToolkit'
 import { Sequences } from './Sequences'
 import { Templates } from './Templates'
 import { ToSend } from './ToSend'
 
-const SECTIONS = ['To send', 'Sequences', 'Templates'] as const
+const SECTIONS = ['To send', 'Sequences', 'Templates', 'Review toolkit'] as const
 type Section = (typeof SECTIONS)[number]
 
 export default function Outreach() {
@@ -18,6 +19,7 @@ export default function Outreach() {
         {section === 'To send' && <ToSend />}
         {section === 'Sequences' && <Sequences />}
         {section === 'Templates' && <Templates />}
+        {section === 'Review toolkit' && <ReviewToolkit />}
         {!can('outreach.view') && null}
       </div>
     </div>

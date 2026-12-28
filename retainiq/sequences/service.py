@@ -14,7 +14,7 @@ from retainiq.channel_gateway.provider import ProviderError
 from retainiq.channel_gateway.service import ChannelError, ChannelService
 from retainiq.data import db
 from retainiq.policy_gateway import PolicyGateway
-from retainiq.sequences import engine, params
+from retainiq.sequences import engine, params, toolkit
 
 MAX_STEPS = 6
 BATCH_LIMIT = 20
@@ -181,6 +181,27 @@ class OutreachService:
             c.execute("UPDATE clinic_settings SET review_url = ? WHERE organization_id = ?", (url, org))
             self._audit(c, org, actor, "review_link.changed", "clinic", org, {"set": bool(url)})
             return {"review_url": url}
+        return self._tx(org, work)
+
+    # ---- review toolkit -----------------------------------------------------------------------------------------
+    def review_toolkit(self, slug: str) -> dict:
+        org = self._org(slug)
+        c = self._connect()
+        try:
+            name, url = c.execute("SELECT o.name, s.review_url FROM organizations o LEFT JOIN clinic_settings s ON s.organization_id = o.id WHERE o.id = ?", (org,)).fetchone()
+        finally:
+            c.close()
+        return toolkit.build(name, url)
+
+    def record_toolkit(self, slug: str, actor: str, action: str) -> dict:
+        org = self._org(slug)
+
+        def work(c):
+            row = c.execute("SELECT review_url FROM clinic_settings WHERE organization_id = ?", (org,)).fetchone()
+            if not row or not row[0]:
+                raise ChannelError(409, "Add your review link under Templates first.")
+            self._audit(c, org, actor, f"review_toolkit.{action}", "clinic", org)
+            return {"ok": True}
         return self._tx(org, work)
 
     # ---- sequences -----------------------------------------------------------------------------------------------

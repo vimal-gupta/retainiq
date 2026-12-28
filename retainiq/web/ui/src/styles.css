@@ -273,3 +273,14 @@
   /* wide admin tables scroll inside their own wrapper instead of turning into blocks */
   @media (max-width: 720px) { .tablewrap { max-width: 100%; } .card .tablewrap table.dt { display: table; white-space: normal; min-width: 640px; } }
 }
+
+/* The reception sheet: a child of <body> that exists only for printing. Always black on white, whatever the theme. */
+.printsheet { display: none; }
+@media print {
+  body:has(> .printsheet) { height: auto; overflow: visible; background: #fff; }
+  body:has(> .printsheet) > :not(.printsheet) { display: none !important; }
+  .printsheet { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 48px 24px; text-align: center; color: #000; }
+  .printsheet h1 { font-size: 32px; margin: 0; }
+  .printsheet p { font-size: 20px; margin: 0; }
+  .printsheet img { width: 320px; height: 320px; }
+}
